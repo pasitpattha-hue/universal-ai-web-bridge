@@ -12,7 +12,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
+import shutil
+import subprocess
 import sys
+from pathlib import Path
 
 import uvicorn
 
@@ -46,6 +50,40 @@ def _print_providers(providers_cfg: ProvidersConfig) -> None:
     print(f"Fallback order: {' -> '.join(fallback)}")
 
 
+def _find_system_chrome() -> Path | None:
+    """Locate the user's regular Google Chrome binary (non-automated)."""
+    candidates: list[Path] = []
+    if sys.platform == "win32":
+        for env_var in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+            base = os.getenv(env_var)
+            if base:
+                candidates.append(Path(base) / "Google" / "Chrome" / "Application" / "chrome.exe")
+    elif sys.platform == "darwin":
+        candidates.append(Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"))
+
+    for path in candidates:
+        if path.is_file():
+            return path
+
+    for name in ("chrome", "google-chrome", "google-chrome-stable"):
+        found = shutil.which(name)
+        if found:
+            return Path(found)
+    return None
+
+
+def _build_setup_chrome_cmd(chrome_exe: Path, profile_dir: Path, urls: list[str]) -> list[str]:
+    """Build standard Chrome launch command with persistent profile (no automation flags)."""
+    return [
+        str(chrome_exe),
+        f"--user-data-dir={profile_dir}",
+        "--window-size=1280,800",
+        "--no-first-run",
+        "--no-default-browser-check",
+        *urls,
+    ]
+
+
 async def _run_setup(
     settings: Settings,
     providers_cfg: ProvidersConfig,
@@ -74,13 +112,35 @@ async def _run_setup(
         print("[ERROR] No providers selected for setup.", file=sys.stderr)
         return 1
 
+    settings.profile_path.mkdir(parents=True, exist_ok=True)
+    urls = [p.url for p in targets]
+    chrome_exe = _find_system_chrome() if settings.browser_channel in {"", "chrome"} else None
+
     print("=" * 70)
     print("Universal Free AI Web Bridge — Setup Mode (1280x800 Persistent Profile)")
     print(f"Profile folder : {settings.profile_path}")
     print(f"Opening {len(targets)} provider(s): {', '.join(p.id for p in targets)}")
     print("=" * 70)
-    print("1) ล็อกอินและยืนยันตัวตน / ผ่าน Captcha ด้วยตนเองในแต่ละแท็บที่เปิดขึ้น")
-    print("2) เมื่อเรียบร้อยแล้ว ให้กลับมาที่หน้าต่างนี้แล้วกด Enter เพื่อบันทึก Session และปิดเบราว์เซอร์")
+
+    if chrome_exe is not None:
+        cmd = _build_setup_chrome_cmd(chrome_exe, settings.profile_path, urls)
+        print(f"Launching regular Chrome: {chrome_exe}")
+        print("1) ล็อกอินและยืนยันตัวตนตามปกติได้ทุกเว็บ รวมถึง Google Sign-In / Gemini / AiPASS")
+        print("2) เมื่อล็อกอินครบแล้ว ให้ **ปิดหน้าต่าง Chrome นี้ให้หมด** เพื่อให้บันทึก Session/Cookies ลง browser_profile")
+        print("   (และรอให้ปิดเรียบร้อยก่อนเปิด start_bridge.bat)")
+        print()
+        proc = subprocess.Popen(cmd)
+        try:
+            await asyncio.to_thread(proc.wait)
+        except KeyboardInterrupt:
+            print("\nWaiting cancelled — please close the Chrome setup window before starting --run.")
+            return 0
+        print("Session saved to:", settings.profile_path)
+        return 0
+
+    print("1) ไม่พบ Google Chrome ในเครื่อง จึงเปิดด้วย Playwright Chromium แทน")
+    print("2) ล็อกอินและยืนยันตัวตน / ผ่าน Captcha ด้วยตนเองในแต่ละแท็บที่เปิดขึ้น")
+    print("3) เมื่อเรียบร้อยแล้ว ให้กลับมาที่หน้าต่างนี้แล้วกด Enter เพื่อบันทึก Session และปิดเบราว์เซอร์")
     print()
 
     browser_mgr = BrowserManager(settings)

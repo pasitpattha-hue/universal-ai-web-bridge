@@ -345,6 +345,8 @@ class MyAIAdapter(BaseWebAdapter):
 
 ## ❓ คำถามที่พบบ่อย / การแก้ปัญหา (FAQ)
 
+- **Google Sign-In ขึ้น "This browser or app may not be secure" / "Couldn't sign you in"?**
+  Google บล็อกการล็อกอินจากเบราว์เซอร์ที่รันภายใต้ Automation (Playwright) ดังนั้นโหมด `--setup` (`start_setup.bat`) จึงถูกออกแบบให้เปิด **Google Chrome ปกติของเครื่อง** พร้อม `--user-data-dir=./browser_profile` โดยตรงเพื่อให้ล็อกอิน Google / Gemini / AiPASS ได้ตามปกติ — เมื่อล็อกอินเสร็จแล้วให้ **ปิดหน้าต่าง Chrome ของ Setup ให้หมด** เพื่อให้ Cookie ถูกบันทึกลงดิสก์ครบถ้วนก่อนเปิด `start_bridge.bat`
 - **เปิด `--setup` กับ `--run` พร้อมกันได้ไหม?**
   ไม่ได้ครับ เพราะ Chromium ล็อกโฟลเดอร์ `browser_profile/` ให้ใช้ได้ทีละโปรเซส — ให้ปิด `--run` ก่อนรัน `--setup` เมื่อบันทึก Session เสร็จแล้วค่อยเปิด `--run` ใหม่
 - **เจอหน้า CAPTCHA / Verify you are human ทำอย่างไร?**

@@ -33,6 +33,7 @@ from api import create_app
 from bridge_service import BridgeService
 from browser_manager import BrowserManager, TabState
 from config import ProviderConfig, ProvidersConfig, Settings, load_providers_config
+from main import _build_setup_chrome_cmd
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 PROVIDERS_PATH = PROJECT_ROOT / "providers.json"
@@ -153,6 +154,18 @@ def test_format_messages_single_and_multiturn() -> None:
     assert "Be concise." in multi
     assert "User: 2+2?" in multi
     assert multi.endswith("Assistant:")
+
+
+def test_build_setup_chrome_cmd_uses_persistent_profile_without_automation() -> None:
+    chrome = Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
+    profile = Path(r"C:\bridge\browser_profile")
+    urls = ["https://de.aipass.net/", "https://gemini.google.com/"]
+    cmd = _build_setup_chrome_cmd(chrome, profile, urls)
+    assert cmd[0] == str(chrome)
+    assert f"--user-data-dir={profile}" in cmd
+    assert "--window-size=1280,800" in cmd
+    assert urls[0] in cmd and urls[1] in cmd
+    assert not any("automation" in part.lower() for part in cmd)
 
 
 def test_parse_model_splits_submodel() -> None:
