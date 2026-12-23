@@ -8,13 +8,14 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from adapters.exceptions import ProviderError
 from bridge_service import BridgeService, format_openai_response, format_openai_stream
 from browser_manager import BrowserManager
 from config import ProvidersConfig, Settings, load_providers_config
+from web_ui import DASHBOARD_HTML
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +97,10 @@ def create_app(
                 }
             },
         )
+
+    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    async def web_dashboard() -> HTMLResponse:
+        return HTMLResponse(content=DASHBOARD_HTML)
 
     @app.get("/health")
     async def health() -> dict[str, Any]:

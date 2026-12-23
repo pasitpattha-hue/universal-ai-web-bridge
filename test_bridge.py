@@ -167,6 +167,23 @@ def test_parse_model_splits_submodel() -> None:
 # ---------------------------------------------------------------------------
 
 
+def test_root_web_ui_returns_html() -> None:
+    settings = _make_settings()
+    providers_cfg = load_providers_config(PROVIDERS_PATH)
+    fake_browser = _make_fake_browser()
+
+    app = create_app(
+        settings=settings,
+        providers_config=providers_cfg,
+        browser_manager=fake_browser,
+    )
+    with TestClient(app) as client:
+        resp = client.get("/")
+        assert resp.status_code == 200
+        assert "text/html" in resp.headers["content-type"]
+        assert "Universal Free AI Web Bridge" in resp.text
+
+
 def test_models_and_health_endpoints() -> None:
     settings = _make_settings()
     providers_cfg = load_providers_config(PROVIDERS_PATH)
