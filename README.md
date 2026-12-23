@@ -15,6 +15,7 @@
 `http://127.0.0.1:8000/v1/chat/completions`
 
 [เริ่มต้นใช้งานใน 3 นาที](#-เริ่มต้นใช้งานใน-3-นาที) •
+[ตัวอย่างหน้าจอจริง](#-ตัวอย่างหน้าจอจริง-screenshots) •
 [ฟีเจอร์เด่น](#-ฟีเจอร์เด่น) •
 [แพลตฟอร์มที่รองรับ](#-รองรับ-16-แพลตฟอร์มเริ่มต้น) •
 [เชื่อมต่อเครื่องมือต่างๆ](#-เชื่อมต่อกับเครื่องมือที่คุณใช้อยู่แล้ว) •
@@ -33,6 +34,22 @@
 | เจอ Rate Limit / เว็บล่ม / Session หลุด แล้ว Workflow สะดุด | **Smart Auto-Fallback (`model: "auto"`)** — สลับไปเจ้าถัดไปให้อัตโนมัติทันที |
 | เปิดทุกเว็บค้างไว้พร้อมกันแล้ว Chrome กิน RAM พัง | **Lazy Tab Loading + Idle Timeout** — เปิดแท็บเฉพาะตอนถูกเรียก และปิดเองเมื่อว่างเกิน 10 นาที |
 | Hardcode DOM ทุกเว็บ พอเว็บอัปเดต UI ก็พังทั้งโปรเจกต์ | **Config-Driven (`providers.json`) + Plugin (`adapters/`)** — แก้ JSON หรือส่องด้วย `--inspect` จบใน 1 นาที |
+
+---
+
+## 📸 ตัวอย่างหน้าจอจริง (Screenshots)
+
+### 1. OpenAI-Compatible API Docs (Live FastAPI Swagger UI)
+![Universal Free AI Web Bridge Swagger UI](docs/screenshots/api-swagger.png)
+*หน้า `/docs` จริงของ FastAPI แสดง `GET /health`, `GET /v1/models` และ Schema ของ `POST /v1/chat/completions` (`model: "auto"`, `messages`, `stream`)*
+
+### 2. Live `/health` & `/v1/models` Responses
+![Live /health and /v1/models JSON Responses](docs/screenshots/health-and-models.png)
+*ผลตอบกลับจริงจากเซิร์ฟเวอร์: เปิด Lazy Tab (`open_tab_count: 0` ตอนสตาร์ท), รองรับ `auto` + 16 แพลตฟอร์มครบทุกกลุ่ม และพร้อมทำงานทันที*
+
+### 3. CLI (`--list`) & Automated Test Suite (`pytest`)
+![CLI --list and pytest Results](docs/screenshots/cli-and-tests.png)
+*ตารางรายชื่อแพลตฟอร์มทั้ง 16 เจ้า + `fallback_order` จาก `python main.py --list` และผลทดสอบ `pytest` ผ่านครบ **11 / 11***
 
 ---
 
