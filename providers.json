@@ -1,0 +1,479 @@
+{
+  "fallback_order": [
+    "aipass",
+    "deepseek",
+    "qwen",
+    "kimi",
+    "gemini",
+    "duckai",
+    "chatgpt",
+    "claude",
+    "grok",
+    "mistral",
+    "perplexity",
+    "dola",
+    "zai",
+    "minimax",
+    "lmarena",
+    "huggingchat"
+  ],
+  "setup_defaults": [
+    "aipass",
+    "deepseek",
+    "qwen",
+    "kimi",
+    "gemini",
+    "duckai"
+  ],
+  "providers": {
+    "aipass": {
+      "display_name": "TH-AI Passport / AiPASS",
+      "group": "thai_multi",
+      "url": "https://de.aipass.net/",
+      "enabled": true,
+      "requires_login": true,
+      "adapter": "aipass",
+      "input_selector": "#chat-input, div[contenteditable='true']#chat-input, textarea[placeholder*='Send'], textarea[placeholder*='Message'], div[contenteditable='true'][role='textbox'], textarea",
+      "submit_selector": "#send-message-button, button[type='submit'][aria-label*='Send' i], button[aria-label*='Send' i], button[type='submit']",
+      "response_selector": ".chat-assistant .markdown-prose, .markdown-prose, [data-role='assistant'] .prose, [data-message-author-role='assistant'], .message-content",
+      "stop_button_selector": "button[aria-label*='Stop' i], button[title*='Stop' i], button:has-text('Stop generating')",
+      "new_chat_selector": "a#sidebar-new-chat-button, button[aria-label*='New chat' i], a:has-text('New Chat')",
+      "submit_key": "Enter",
+      "stable_ms": 1500,
+      "login_indicators": [
+        "button:has-text('Sign in')",
+        "button:has-text('Log in')",
+        "a[href*='/auth']",
+        "input[type='password']"
+      ],
+      "rate_limit_keywords": [
+        "rate limit",
+        "too many requests",
+        "quota exceeded",
+        "ขีดจำกัด",
+        "เกินกำหนด"
+      ],
+      "extra": {
+        "model_selector": "#model-selector-0-button, button[aria-label*='Select a model' i]",
+        "model_search_selector": "#model-search-input, input[placeholder*='Search a model' i]",
+        "default_model": ""
+      }
+    },
+    "lmarena": {
+      "display_name": "LMArena",
+      "group": "thai_multi",
+      "url": "https://lmarena.ai/",
+      "enabled": true,
+      "requires_login": false,
+      "adapter": "base",
+      "input_selector": "textarea[placeholder*='prompt' i], textarea[placeholder*='message' i], textarea[data-testid='textbox'], textarea",
+      "submit_selector": "button[type='submit'], button[aria-label*='Send' i], button:has-text('Send')",
+      "response_selector": "[data-testid='bot'], .message-wrap .bot, .prose, div[class*='markdown']",
+      "stop_button_selector": "button:has-text('Stop'), button[aria-label*='Stop' i]",
+      "new_chat_selector": "button:has-text('New Round'), button:has-text('Clear'), button:has-text('New Chat')",
+      "submit_key": "Enter",
+      "stable_ms": 1800,
+      "login_indicators": [],
+      "rate_limit_keywords": [
+        "rate limit",
+        "too many requests",
+        "please wait",
+        "limit reached"
+      ],
+      "extra": {
+        "dismiss_selectors": [
+          "button:has-text('Accept')",
+          "button:has-text('Agree')"
+        ]
+      }
+    },
+    "duckai": {
+      "display_name": "Duck.ai",
+      "group": "thai_multi",
+      "url": "https://duck.ai/",
+      "enabled": true,
+      "requires_login": false,
+      "adapter": "duckai",
+      "input_selector": "textarea[name='user-prompt'], textarea[placeholder*='Ask' i], textarea[aria-label*='prompt' i], textarea",
+      "submit_selector": "button[type='submit'][aria-label*='Send' i], button[aria-label*='Send' i], button[type='submit']",
+      "response_selector": "div[data-testid='message-assistant'], div[heading] div[class*='prose'], article[data-testid*='assistant'], div[class*='assistant'] div[class*='markdown']",
+      "stop_button_selector": "button[aria-label*='Stop' i], button:has-text('Stop')",
+      "new_chat_selector": "button[aria-label*='New chat' i], button:has-text('New Chat')",
+      "submit_key": "Enter",
+      "stable_ms": 1400,
+      "login_indicators": [],
+      "rate_limit_keywords": [
+        "daily limit",
+        "rate limit",
+        "too many requests",
+        "limit reached",
+        "try again later"
+      ],
+      "extra": {
+        "dismiss_selectors": [
+          "button:has-text('Get Started')",
+          "button:has-text('I Agree')",
+          "button:has-text('Agree and Continue')",
+          "button:has-text('Accept')"
+        ],
+        "model_selector": "button[aria-haspopup='listbox'], button[data-testid*='model']"
+      }
+    },
+    "huggingchat": {
+      "display_name": "HuggingChat",
+      "group": "thai_multi",
+      "url": "https://huggingface.co/chat/",
+      "enabled": true,
+      "requires_login": true,
+      "adapter": "base",
+      "input_selector": "textarea[placeholder*='Ask anything' i], textarea[enterkeyhint='send'], textarea",
+      "submit_selector": "button[type='submit'], button[aria-label*='Send' i]",
+      "response_selector": "div[data-message-role='assistant'] .prose, .prose, div[class*='assistant']",
+      "stop_button_selector": "button:has-text('Stop generating'), button[aria-label*='Stop' i]",
+      "new_chat_selector": "a:has-text('New Chat'), button:has-text('New Chat')",
+      "submit_key": "Enter",
+      "stable_ms": 1500,
+      "login_indicators": [
+        "a[href*='/login']",
+        "button:has-text('Sign in')"
+      ],
+      "rate_limit_keywords": [
+        "rate limit",
+        "too many requests",
+        "quota",
+        "limit reached"
+      ],
+      "extra": {
+        "dismiss_selectors": [
+          "button:has-text('Start chatting')",
+          "button:has-text('Accept')"
+        ]
+      }
+    },
+    "qwen": {
+      "display_name": "Qwen Chat",
+      "group": "chinese",
+      "url": "https://chat.qwen.ai/",
+      "enabled": true,
+      "requires_login": true,
+      "adapter": "base",
+      "input_selector": "#chat-input, textarea[placeholder*='How can I help' i], textarea[placeholder*='Message' i], div[contenteditable='true'], textarea",
+      "submit_selector": "#send-message-button, button[type='submit'], button[aria-label*='Send' i]",
+      "response_selector": ".response-message-content .markdown-prose, .markdown-content-container, .qwen-markdown, div[class*='assistant'] .prose, .markdown-prose",
+      "stop_button_selector": "button[aria-label*='Stop' i], .stop-button, button:has-text('Stop')",
+      "new_chat_selector": "button[aria-label*='New Chat' i], a:has-text('New Chat')",
+      "submit_key": "Enter",
+      "stable_ms": 1500,
+      "login_indicators": [
+        "button:has-text('Log in')",
+        "button:has-text('Sign in')",
+        "input[type='password']"
+      ],
+      "rate_limit_keywords": [
+        "rate limit",
+        "too many requests",
+        "usage limit",
+        "请求过于频繁"
+      ],
+      "extra": {}
+    },
+    "deepseek": {
+      "display_name": "DeepSeek",
+      "group": "chinese",
+      "url": "https://chat.deepseek.com/",
+      "enabled": true,
+      "requires_login": true,
+      "adapter": "base",
+      "input_selector": "#chat-input, textarea[placeholder*='Message DeepSeek' i], textarea",
+      "submit_selector": "div[role='button'][aria-disabled='false']:has(svg), button[aria-label*='Send' i], button[type='submit']",
+      "response_selector": ".ds-markdown, div[class*='ds-markdown'], div[class*='assistant'] .markdown",
+      "stop_button_selector": "button[aria-label*='Stop' i], div[role='button'][aria-label*='Stop' i]",
+      "new_chat_selector": "div:has-text('New chat'), button:has-text('New chat')",
+      "submit_key": "Enter",
+      "stable_ms": 1800,
+      "login_indicators": [
+        "input[type='password']",
+        "button:has-text('Log in')",
+        "button:has-text('Sign in')"
+      ],
+      "rate_limit_keywords": [
+        "server is busy",
+        "too many requests",
+        "rate limit",
+        "服务器繁忙",
+        "请求过于频繁"
+      ],
+      "extra": {}
+    },
+    "dola": {
+      "display_name": "Dola AI",
+      "group": "chinese",
+      "url": "https://www.dola.com/",
+      "enabled": true,
+      "requires_login": true,
+      "adapter": "base",
+      "input_selector": "textarea[placeholder*='Ask' i], textarea[placeholder*='Message' i], div[contenteditable='true'][role='textbox'], div[contenteditable='true'], textarea",
+      "submit_selector": "button[aria-label*='Send' i], button[type='submit']",
+      "response_selector": "div[data-testid*='receive_message'], div[class*='markdown'], .prose, [data-role='assistant']",
+      "stop_button_selector": "button[aria-label*='Stop' i], button:has-text('Stop')",
+      "new_chat_selector": "button:has-text('New chat'), a:has-text('New chat')",
+      "submit_key": "Enter",
+      "stable_ms": 1500,
+      "login_indicators": [
+        "button:has-text('Log in')",
+        "button:has-text('Sign in')",
+        "input[type='password']"
+      ],
+      "rate_limit_keywords": [
+        "rate limit",
+        "too many requests",
+        "limit reached",
+        "quota"
+      ],
+      "extra": {}
+    },
+    "kimi": {
+      "display_name": "Kimi",
+      "group": "chinese",
+      "url": "https://www.kimi.com/",
+      "enabled": true,
+      "requires_login": true,
+      "adapter": "base",
+      "input_selector": "div.chat-input-editor[contenteditable='true'], div[contenteditable='true'][role='textbox'], textarea[placeholder*='Ask' i], div[contenteditable='true'], textarea",
+      "submit_selector": "div.send-button-container button, button[aria-label*='Send' i], button[type='submit']",
+      "response_selector": "div.markdown-container, div[class*='segment-content'] div[class*='markdown'], div[class*='markdown']",
+      "stop_button_selector": "button[aria-label*='Stop' i], div.stop-button, button:has-text('Stop')",
+      "new_chat_selector": "button:has-text('New chat'), a[href='/']",
+      "submit_key": "Enter",
+      "stable_ms": 1600,
+      "login_indicators": [
+        "button:has-text('Log in')",
+        "button:has-text('Sign in')",
+        "input[type='password']"
+      ],
+      "rate_limit_keywords": [
+        "rate limit",
+        "too many requests",
+        "请求过于频繁",
+        "达到上限"
+      ],
+      "extra": {}
+    },
+    "zai": {
+      "display_name": "Z.ai / Zhipu GLM",
+      "group": "chinese",
+      "url": "https://z.ai/",
+      "enabled": true,
+      "requires_login": true,
+      "adapter": "base",
+      "input_selector": "#chat-input, textarea[placeholder*='How can I help' i], textarea[placeholder*='Message' i], div[contenteditable='true'], textarea",
+      "submit_selector": "#send-message-button, button[type='submit'], button[aria-label*='Send' i]",
+      "response_selector": ".markdown-prose, div[class*='markdown'], .prose, [data-role='assistant']",
+      "stop_button_selector": "button[aria-label*='Stop' i], button:has-text('Stop')",
+      "new_chat_selector": "button:has-text('New Chat'), a:has-text('New Chat')",
+      "submit_key": "Enter",
+      "stable_ms": 1500,
+      "login_indicators": [
+        "button:has-text('Sign in')",
+        "button:has-text('Log in')",
+        "input[type='password']"
+      ],
+      "rate_limit_keywords": [
+        "rate limit",
+        "too many requests",
+        "usage limit",
+        "请求过于频繁"
+      ],
+      "extra": {}
+    },
+    "minimax": {
+      "display_name": "MiniMax",
+      "group": "chinese",
+      "url": "https://www.minimax.io/",
+      "enabled": true,
+      "requires_login": true,
+      "adapter": "base",
+      "input_selector": "textarea[placeholder*='Ask' i], textarea[placeholder*='Message' i], div[contenteditable='true'][role='textbox'], div[contenteditable='true'], textarea",
+      "submit_selector": "button[aria-label*='Send' i], button[type='submit']",
+      "response_selector": "div[class*='markdown'], .prose, [data-role='assistant']",
+      "stop_button_selector": "button[aria-label*='Stop' i], button:has-text('Stop')",
+      "new_chat_selector": "button:has-text('New chat'), a:has-text('New chat')",
+      "submit_key": "Enter",
+      "stable_ms": 1500,
+      "login_indicators": [
+        "button:has-text('Log in')",
+        "button:has-text('Sign in')",
+        "input[type='password']"
+      ],
+      "rate_limit_keywords": [
+        "rate limit",
+        "too many requests",
+        "quota",
+        "limit reached"
+      ],
+      "extra": {}
+    },
+    "chatgpt": {
+      "display_name": "ChatGPT",
+      "group": "global",
+      "url": "https://chatgpt.com/",
+      "enabled": true,
+      "requires_login": true,
+      "adapter": "base",
+      "input_selector": "#prompt-textarea, div[contenteditable='true'][id='prompt-textarea'], textarea[data-id='root'], textarea",
+      "submit_selector": "button[data-testid='send-button'], button[aria-label='Send prompt'], button[type='submit']",
+      "response_selector": "div[data-message-author-role='assistant'] .markdown, article[data-testid^='conversation-turn-'] div[data-message-author-role='assistant']",
+      "stop_button_selector": "button[data-testid='stop-button'], button[aria-label='Stop streaming']",
+      "new_chat_selector": "a[data-testid='create-new-chat-button'], button[aria-label='New chat']",
+      "submit_key": "Enter",
+      "stable_ms": 1500,
+      "login_indicators": [
+        "button[data-testid='login-button']",
+        "button:has-text('Log in')"
+      ],
+      "rate_limit_keywords": [
+        "you've reached our limit",
+        "rate limit",
+        "too many requests",
+        "hit the free plan limit"
+      ],
+      "extra": {}
+    },
+    "gemini": {
+      "display_name": "Google Gemini",
+      "group": "global",
+      "url": "https://gemini.google.com/",
+      "enabled": true,
+      "requires_login": true,
+      "adapter": "gemini",
+      "input_selector": "rich-textarea div[contenteditable='true'], div.ql-editor[contenteditable='true'], div[contenteditable='true'][role='textbox'], textarea",
+      "submit_selector": "button.send-button, button[aria-label*='Send message' i], button[aria-label*='Send' i]",
+      "response_selector": "model-response message-content .markdown, model-response .model-response-text, model-response",
+      "stop_button_selector": "button[aria-label*='Stop response' i], button[aria-label*='Stop' i]",
+      "new_chat_selector": "a[href='/app'], button[aria-label*='New chat' i]",
+      "submit_key": "Enter",
+      "stable_ms": 1600,
+      "login_indicators": [
+        "a[href*='accounts.google.com/ServiceLogin']",
+        "a:has-text('Sign in')"
+      ],
+      "rate_limit_keywords": [
+        "you've reached your limit",
+        "something went wrong",
+        "rate limit",
+        "too many requests"
+      ],
+      "extra": {
+        "model_selector": "button[data-test-id='bard-mode-menu-button'], button.input-area-switch"
+      }
+    },
+    "claude": {
+      "display_name": "Claude",
+      "group": "global",
+      "url": "https://claude.ai/",
+      "enabled": true,
+      "requires_login": true,
+      "adapter": "base",
+      "input_selector": "div.ProseMirror[contenteditable='true'], fieldset div[contenteditable='true'], div[contenteditable='true'][role='textbox'], textarea",
+      "submit_selector": "button[aria-label='Send Message'], button[aria-label*='Send' i], button[type='submit']",
+      "response_selector": "div.font-claude-message, div[data-is-streaming] .prose, div[class*='font-claude-response']",
+      "stop_button_selector": "button[aria-label='Stop Response'], button[aria-label*='Stop' i]",
+      "new_chat_selector": "a[href='/new'], button[aria-label*='New chat' i]",
+      "submit_key": "Enter",
+      "stable_ms": 1600,
+      "login_indicators": [
+        "input[type='email']",
+        "button:has-text('Continue with Google')",
+        "a[href*='/login']"
+      ],
+      "rate_limit_keywords": [
+        "until your limit resets",
+        "message limit",
+        "rate limit",
+        "too many requests"
+      ],
+      "extra": {}
+    },
+    "grok": {
+      "display_name": "Grok",
+      "group": "global",
+      "url": "https://grok.com/",
+      "enabled": true,
+      "requires_login": true,
+      "adapter": "base",
+      "input_selector": "textarea[aria-label*='Ask Grok' i], textarea[placeholder*='Ask' i], div[contenteditable='true'][role='textbox'], textarea",
+      "submit_selector": "button[aria-label='Submit'], button[aria-label*='Send' i], button[type='submit']",
+      "response_selector": "div.message-bubble .response-content-markdown, div[class*='response-content-markdown'], .prose",
+      "stop_button_selector": "button[aria-label*='Stop' i], button:has-text('Stop')",
+      "new_chat_selector": "a[href='/'], button[aria-label*='New chat' i]",
+      "submit_key": "Enter",
+      "stable_ms": 1500,
+      "login_indicators": [
+        "a:has-text('Sign in')",
+        "button:has-text('Sign in')"
+      ],
+      "rate_limit_keywords": [
+        "rate limit",
+        "reached your limit",
+        "too many requests",
+        "try again in"
+      ],
+      "extra": {}
+    },
+    "mistral": {
+      "display_name": "Mistral Vibe / Le Chat",
+      "group": "global",
+      "url": "https://chat.mistral.ai/",
+      "enabled": true,
+      "requires_login": true,
+      "adapter": "base",
+      "input_selector": "div.ProseMirror[contenteditable='true'], textarea[placeholder*='Ask Le Chat' i], textarea[placeholder*='Ask' i], div[contenteditable='true'], textarea",
+      "submit_selector": "button[type='submit'][aria-label*='Send' i], button[aria-label*='Send' i], button[type='submit']",
+      "response_selector": "div[data-message-author-role='assistant'] .prose, .prose, div[class*='markdown']",
+      "stop_button_selector": "button[aria-label*='Stop' i], button:has-text('Stop')",
+      "new_chat_selector": "a[href='/chat'], button:has-text('New chat')",
+      "submit_key": "Enter",
+      "stable_ms": 1500,
+      "login_indicators": [
+        "button:has-text('Sign in')",
+        "a[href*='/login']",
+        "input[type='password']"
+      ],
+      "rate_limit_keywords": [
+        "rate limit",
+        "too many requests",
+        "usage limit",
+        "limit reached"
+      ],
+      "extra": {}
+    },
+    "perplexity": {
+      "display_name": "Perplexity",
+      "group": "global",
+      "url": "https://www.perplexity.ai/",
+      "enabled": true,
+      "requires_login": false,
+      "adapter": "base",
+      "input_selector": "div#ask-input[contenteditable='true'], textarea[placeholder*='Ask anything' i], div[contenteditable='true'][role='textbox'], textarea",
+      "submit_selector": "button[aria-label='Submit'], button[aria-label*='Send' i], button[type='submit']",
+      "response_selector": "div[id^='markdown-content-'], div.prose, div[class*='markdown']",
+      "stop_button_selector": "button[aria-label*='Stop' i], button:has-text('Stop')",
+      "new_chat_selector": "button[aria-label*='New Thread' i], a[href='/']",
+      "submit_key": "Enter",
+      "stable_ms": 2000,
+      "login_indicators": [],
+      "rate_limit_keywords": [
+        "rate limit",
+        "too many requests",
+        "limit reached",
+        "pro searches remaining"
+      ],
+      "extra": {
+        "dismiss_selectors": [
+          "button:has-text('Accept')",
+          "button:has-text('Continue')"
+        ]
+      }
+    }
+  }
+}

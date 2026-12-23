@@ -1,0 +1,18 @@
+# Browser session & cookies (contains login tokens - NEVER commit!)
+browser_profile/
+
+# Environment variables
+.env
+
+# Python virtual environment & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Logs & temporary files
+logs/
+*.log
+*.tmp
