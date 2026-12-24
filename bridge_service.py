@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import subprocess
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -12,13 +14,15 @@ from typing import Any
 
 from adapters import get_adapter
 from adapters.exceptions import (
+    ChallengeRequiredError,
     ProviderDisabledError,
     ProviderError,
     ProviderNotFoundError,
     ResponseTimeoutError,
     SelectorNotFoundError,
+    SessionExpiredError,
 )
-from browser_manager import BrowserManager
+from browser_manager import BrowserManager, build_setup_chrome_cmd, find_system_chrome
 from config import ProviderConfig, ProvidersConfig, Settings
 
 logger = logging.getLogger(__name__)
@@ -53,6 +57,150 @@ class BridgeService:
         self.settings = settings
         self.providers_config = providers_config
         self.browser_manager = browser_manager
+        self.active_requests: int = 0
+        self.active_providers: set[str] = set()
+        self.relogin_in_progress: str | None = None
+        self.last_error: dict[str, Any] | None = None
+        self.needs_login: dict[str, dict[str, Any]] = {}
+        self._relogin_lock = asyncio.Lock()
+        self._last_auto_popup: dict[str, float] = {}
+        self._bg_tasks: set[asyncio.Task[Any]] = set()
+
+    def get_runtime_state(self) -> dict[str, Any]:
+        """Return live state used by System Tray colors (ready=blue, working=green, error=red)."""
+        if self.active_requests > 0 or self.relogin_in_progress is not None:
+            state = "working"
+        elif self.last_error is not None or self.needs_login or not self.browser_manager.is_running:
+            state = "error"
+        else:
+            state = "ready"
+        return {
+            "state": state,
+            "active_requests": self.active_requests,
+            "active_providers": sorted(self.active_providers),
+            "relogin_in_progress": self.relogin_in_progress,
+            "last_error": self.last_error,
+            "needs_login": dict(self.needs_login),
+        }
+
+    def clear_error(self) -> None:
+        """Reset recorded errors and login-needed alerts."""
+        self.last_error = None
+        self.needs_login.clear()
+
+    def _record_login_needed(self, cfg: ProviderConfig, exc: ProviderError) -> None:
+        entry = {
+            "provider": cfg.id,
+            "display_name": cfg.display_name,
+            "url": cfg.url,
+            "code": exc.code,
+            "message": exc.message,
+            "at": int(time.time()),
+        }
+        self.needs_login[cfg.id] = entry
+        self.last_error = entry
+
+    def _record_error(self, provider_id: str, exc: ProviderError) -> None:
+        self.last_error = {
+            "provider": provider_id,
+            "code": exc.code,
+            "message": exc.message,
+            "at": int(time.time()),
+        }
+
+    def _resolve_relogin_targets(self, provider_id: str | None = None) -> list[ProviderConfig]:
+        if provider_id:
+            cfg = self.providers_config.get_provider(provider_id.strip().lower())
+            return [cfg] if cfg else []
+        if self.needs_login:
+            targets = [
+                self.providers_config.providers[pid]
+                for pid in list(self.needs_login.keys())
+                if pid in self.providers_config.providers
+            ]
+            if targets:
+                return targets
+        defaults = self.providers_config.setup_defaults or list(self.providers_config.providers.keys())[:6]
+        return [
+            self.providers_config.providers[pid]
+            for pid in defaults
+            if pid in self.providers_config.providers
+        ]
+
+    def schedule_relogin(self, provider_id: str | None = None, *, is_auto: bool = False) -> list[str]:
+        """Schedule regular Chrome popup for login on a background asyncio task."""
+        targets = self._resolve_relogin_targets(provider_id)
+        if not targets:
+            return []
+        key = provider_id or "all"
+        if is_auto:
+            now = time.monotonic()
+            last = self._last_auto_popup.get(key, 0.0)
+            if self.relogin_in_progress is not None or (now - last) < 60.0:
+                return []
+            self._last_auto_popup[key] = now
+
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return []
+
+        task = loop.create_task(self.trigger_relogin(provider_id))
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
+        return [t.id for t in targets]
+
+    async def trigger_relogin(self, provider_id: str | None = None) -> dict[str, Any]:
+        """Release browser_profile, open regular Chrome for login, then restart headless bridge."""
+        targets = self._resolve_relogin_targets(provider_id)
+        if not targets:
+            return {"status": "no_targets", "providers": []}
+
+        chrome_exe = find_system_chrome()
+        if chrome_exe is None:
+            msg = "Google Chrome not found on this machine; cannot open non-automated login window."
+            self.last_error = {"provider": provider_id or "all", "code": "chrome_not_found", "message": msg, "at": int(time.time())}
+            return {"status": "error", "message": msg}
+
+        async with self._relogin_lock:
+            target_ids = [t.id for t in targets]
+            self.relogin_in_progress = ", ".join(target_ids)
+            logger.info("[relogin] Opening regular Chrome for: %s", self.relogin_in_progress)
+            try:
+                await self.browser_manager.stop()
+                self.settings.profile_path.mkdir(parents=True, exist_ok=True)
+                urls = [t.url for t in targets]
+                cmd = build_setup_chrome_cmd(chrome_exe, self.settings.profile_path, urls)
+                proc = subprocess.Popen(cmd)
+                await asyncio.to_thread(proc.wait)
+                for tid in target_ids:
+                    self.needs_login.pop(tid, None)
+                if not self.needs_login:
+                    self.last_error = None
+            except Exception as exc:
+                logger.error("[relogin] Error during relogin flow: %s", exc)
+                self.last_error = {
+                    "provider": self.relogin_in_progress,
+                    "code": "relogin_error",
+                    "message": str(exc),
+                    "at": int(time.time()),
+                }
+            finally:
+                try:
+                    await self.browser_manager.start(
+                        mode=self.settings.browser_mode,
+                        enable_reaper=True,
+                    )
+                except Exception as exc:
+                    logger.error("[relogin] Failed to restart browser manager: %s", exc)
+                    self.last_error = {
+                        "provider": "browser",
+                        "code": "browser_restart_failed",
+                        "message": str(exc),
+                        "at": int(time.time()),
+                    }
+                self.relogin_in_progress = None
+            return {"status": "completed", "providers": target_ids}
 
     @staticmethod
     def parse_model(model: str) -> tuple[str, str | None]:
@@ -109,82 +257,128 @@ class BridgeService:
     ) -> BridgeResult:
         """Route a chat completion request directly or across `fallback_order`."""
         provider_id, submodel = self.parse_model(model)
-
-        if provider_id != "auto":
-            cfg = self.providers_config.get_provider(provider_id)
-            if cfg is None:
-                raise ProviderNotFoundError(
-                    provider_id,
-                    f"Provider '{provider_id}' not found in providers.json",
+        self.active_requests += 1
+        self.active_providers.add(provider_id)
+        try:
+            if provider_id != "auto":
+                cfg = self.providers_config.get_provider(provider_id)
+                if cfg is None:
+                    raise ProviderNotFoundError(
+                        provider_id,
+                        f"Provider '{provider_id}' not found in providers.json",
+                    )
+                if not cfg.enabled:
+                    raise ProviderDisabledError(
+                        provider_id,
+                        f"Provider '{provider_id}' is disabled in providers.json",
+                    )
+                started = time.monotonic()
+                try:
+                    content = await self._invoke_provider(cfg, messages, submodel=submodel)
+                except (SessionExpiredError, ChallengeRequiredError) as exc:
+                    self._record_login_needed(cfg, exc)
+                    if self.settings.auto_popup_login:
+                        self.schedule_relogin(cfg.id, is_auto=True)
+                    raise
+                except ProviderError as exc:
+                    self._record_error(cfg.id, exc)
+                    raise
+                elapsed = int((time.monotonic() - started) * 1000)
+                self.needs_login.pop(cfg.id, None)
+                if self.last_error and self.last_error.get("provider") == cfg.id:
+                    self.last_error = None
+                return BridgeResult(
+                    provider_id=cfg.id,
+                    submodel=submodel,
+                    content=content,
+                    attempts=[AttemptRecord(provider=cfg.id, ok=True, duration_ms=elapsed)],
                 )
-            if not cfg.enabled:
-                raise ProviderDisabledError(
-                    provider_id,
-                    f"Provider '{provider_id}' is disabled in providers.json",
-                )
-            started = time.monotonic()
-            content = await self._invoke_provider(cfg, messages, submodel=submodel)
-            elapsed = int((time.monotonic() - started) * 1000)
-            return BridgeResult(
-                provider_id=cfg.id,
-                submodel=submodel,
-                content=content,
-                attempts=[AttemptRecord(provider=cfg.id, ok=True, duration_ms=elapsed)],
-            )
 
-        candidates = self.providers_config.get_fallback_providers()
-        if not candidates:
-            raise ProviderError(
+            candidates = self.providers_config.get_fallback_providers()
+            if not candidates:
+                err = ProviderError(
+                    "auto",
+                    "No enabled providers available in providers.json",
+                    code="no_providers_enabled",
+                    http_status=503,
+                    retryable=False,
+                )
+                self._record_error("auto", err)
+                raise err
+
+            attempts: list[AttemptRecord] = []
+            for cfg in candidates:
+                started = time.monotonic()
+                try:
+                    logger.info("[auto] Trying provider '%s' (%s)", cfg.id, cfg.display_name)
+                    content = await self._invoke_provider(cfg, messages, submodel=None)
+                    elapsed = int((time.monotonic() - started) * 1000)
+                    attempts.append(AttemptRecord(provider=cfg.id, ok=True, duration_ms=elapsed))
+                    self.needs_login.pop(cfg.id, None)
+                    if not self.needs_login:
+                        self.last_error = None
+                    return BridgeResult(
+                        provider_id=cfg.id,
+                        submodel=None,
+                        content=content,
+                        attempts=attempts,
+                    )
+                except (SessionExpiredError, ChallengeRequiredError) as exc:
+                    elapsed = int((time.monotonic() - started) * 1000)
+                    self._record_login_needed(cfg, exc)
+                    attempts.append(
+                        AttemptRecord(
+                            provider=cfg.id,
+                            ok=False,
+                            code=exc.code,
+                            error=exc.message,
+                            duration_ms=elapsed,
+                        )
+                    )
+                    logger.warning(
+                        "[auto] Provider '%s' needs login/verification (%s): %s — falling back",
+                        cfg.id,
+                        exc.code,
+                        exc.message,
+                    )
+                    continue
+                except ProviderError as exc:
+                    elapsed = int((time.monotonic() - started) * 1000)
+                    attempts.append(
+                        AttemptRecord(
+                            provider=cfg.id,
+                            ok=False,
+                            code=exc.code,
+                            error=exc.message,
+                            duration_ms=elapsed,
+                        )
+                    )
+                    logger.warning(
+                        "[auto] Provider '%s' failed (%s): %s — falling back to next provider",
+                        cfg.id,
+                        exc.code,
+                        exc.message,
+                    )
+                    if not exc.retryable and exc.code == "invalid_request":
+                        self._record_error(cfg.id, exc)
+                        raise
+                    continue
+
+            summary = "; ".join(f"{a.provider} ({a.code}): {a.error}" for a in attempts)
+            all_err = ProviderError(
                 "auto",
-                "No enabled providers available in providers.json",
-                code="no_providers_enabled",
+                f"All {len(attempts)} fallback providers failed: {summary}",
+                code="all_providers_failed",
                 http_status=503,
                 retryable=False,
             )
-
-        attempts: list[AttemptRecord] = []
-        for cfg in candidates:
-            started = time.monotonic()
-            try:
-                logger.info("[auto] Trying provider '%s' (%s)", cfg.id, cfg.display_name)
-                content = await self._invoke_provider(cfg, messages, submodel=None)
-                elapsed = int((time.monotonic() - started) * 1000)
-                attempts.append(AttemptRecord(provider=cfg.id, ok=True, duration_ms=elapsed))
-                return BridgeResult(
-                    provider_id=cfg.id,
-                    submodel=None,
-                    content=content,
-                    attempts=attempts,
-                )
-            except ProviderError as exc:
-                elapsed = int((time.monotonic() - started) * 1000)
-                attempts.append(
-                    AttemptRecord(
-                        provider=cfg.id,
-                        ok=False,
-                        code=exc.code,
-                        error=exc.message,
-                        duration_ms=elapsed,
-                    )
-                )
-                logger.warning(
-                    "[auto] Provider '%s' failed (%s): %s — falling back to next provider",
-                    cfg.id,
-                    exc.code,
-                    exc.message,
-                )
-                if not exc.retryable and exc.code == "invalid_request":
-                    raise
-                continue
-
-        summary = "; ".join(f"{a.provider} ({a.code}): {a.error}" for a in attempts)
-        raise ProviderError(
-            "auto",
-            f"All {len(attempts)} fallback providers failed: {summary}",
-            code="all_providers_failed",
-            http_status=503,
-            retryable=False,
-        )
+            self._record_error("auto", all_err)
+            if self.settings.auto_popup_login and self.needs_login:
+                self.schedule_relogin(None, is_auto=True)
+            raise all_err
+        finally:
+            self.active_requests = max(0, self.active_requests - 1)
+            self.active_providers.discard(provider_id)
 
 
 def _estimate_tokens(text: str) -> int:

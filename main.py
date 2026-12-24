@@ -12,8 +12,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
-import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -21,7 +19,11 @@ from pathlib import Path
 import uvicorn
 
 from api import create_app
-from browser_manager import BrowserManager
+from browser_manager import (
+    BrowserManager,
+    build_setup_chrome_cmd as _build_setup_chrome_cmd,
+    find_system_chrome as _find_system_chrome,
+)
 from config import (
     DEFAULT_INPUT_SELECTOR,
     DEFAULT_RESPONSE_SELECTOR,
@@ -59,40 +61,6 @@ def _print_providers(providers_cfg: ProvidersConfig) -> None:
     print()
     fallback = [p.id for p in providers_cfg.get_fallback_providers()]
     print(f"Fallback order: {' -> '.join(fallback)}")
-
-
-def _find_system_chrome() -> Path | None:
-    """Locate the user's regular Google Chrome binary (non-automated)."""
-    candidates: list[Path] = []
-    if sys.platform == "win32":
-        for env_var in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
-            base = os.getenv(env_var)
-            if base:
-                candidates.append(Path(base) / "Google" / "Chrome" / "Application" / "chrome.exe")
-    elif sys.platform == "darwin":
-        candidates.append(Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"))
-
-    for path in candidates:
-        if path.is_file():
-            return path
-
-    for name in ("chrome", "google-chrome", "google-chrome-stable"):
-        found = shutil.which(name)
-        if found:
-            return Path(found)
-    return None
-
-
-def _build_setup_chrome_cmd(chrome_exe: Path, profile_dir: Path, urls: list[str]) -> list[str]:
-    """Build standard Chrome launch command with persistent profile (no automation flags)."""
-    return [
-        str(chrome_exe),
-        f"--user-data-dir={profile_dir}",
-        "--window-size=1280,800",
-        "--no-first-run",
-        "--no-default-browser-check",
-        *urls,
-    ]
 
 
 async def _run_setup(

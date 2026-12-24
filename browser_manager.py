@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import shutil
+import sys
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from playwright.async_api import BrowserContext, Page, Playwright, async_playwright
@@ -13,6 +17,40 @@ from playwright.async_api import BrowserContext, Page, Playwright, async_playwri
 from config import Settings
 
 logger = logging.getLogger(__name__)
+
+
+def find_system_chrome() -> Path | None:
+    """Locate the user's regular Google Chrome binary (non-automated)."""
+    candidates: list[Path] = []
+    if sys.platform == "win32":
+        for env_var in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+            base = os.getenv(env_var)
+            if base:
+                candidates.append(Path(base) / "Google" / "Chrome" / "Application" / "chrome.exe")
+    elif sys.platform == "darwin":
+        candidates.append(Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"))
+
+    for path in candidates:
+        if path.is_file():
+            return path
+
+    for name in ("chrome", "google-chrome", "google-chrome-stable"):
+        found = shutil.which(name)
+        if found:
+            return Path(found)
+    return None
+
+
+def build_setup_chrome_cmd(chrome_exe: Path, profile_dir: Path, urls: list[str]) -> list[str]:
+    """Build standard Chrome launch command with persistent profile (no automation flags)."""
+    return [
+        str(chrome_exe),
+        f"--user-data-dir={profile_dir}",
+        "--window-size=1280,800",
+        "--no-first-run",
+        "--no-default-browser-check",
+        *urls,
+    ]
 
 
 @dataclass

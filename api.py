@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -81,6 +82,7 @@ def create_app(
     providers_config: ProvidersConfig | None = None,
     browser_manager: BrowserManager | None = None,
     bridge_service: BridgeService | None = None,
+    on_show_ui: Callable[[], None] | None = None,
 ) -> FastAPI:
     """Create the FastAPI app with optional dependency injection for testing."""
     cfg = settings or Settings()
@@ -164,8 +166,11 @@ def create_app(
         disabled = [p.id for p in pcfg.providers.values() if not p.enabled]
         fallback = [p.id for p in pcfg.get_fallback_providers()]
         browser_status = browser_mgr.get_status()
+        runtime = service.get_runtime_state()
         return {
             "status": "ok",
+            "state": runtime["state"],
+            "runtime": runtime,
             "host": cfg.host,
             "port": cfg.port,
             "browser": browser_status,
@@ -174,6 +179,31 @@ def create_app(
             "fallback_order": fallback,
             "open_tabs": list(browser_status.get("open_tabs", {}).keys()),
         }
+
+    @app.post("/v1/auth/relogin", status_code=202, dependencies=[Depends(verify_auth)])
+    async def trigger_relogin_all() -> dict[str, Any]:
+        targets = service.schedule_relogin(None, is_auto=False)
+        return {"status": "relogin_started", "providers": targets}
+
+    @app.post("/v1/auth/relogin/{provider_id}", status_code=202, dependencies=[Depends(verify_auth)])
+    async def trigger_relogin_provider(provider_id: str) -> dict[str, Any]:
+        pid = provider_id.strip().lower()
+        if _current_providers().get_provider(pid) is None:
+            raise HTTPException(status_code=404, detail=f"Provider '{pid}' not found")
+        targets = service.schedule_relogin(pid, is_auto=False)
+        return {"status": "relogin_started", "providers": targets}
+
+    @app.post("/v1/auth/clear-error", dependencies=[Depends(verify_auth)])
+    async def clear_runtime_error() -> dict[str, Any]:
+        service.clear_error()
+        return {"status": "ok", "state": service.get_runtime_state()["state"]}
+
+    @app.post("/v1/ui/show", include_in_schema=False)
+    async def show_ui_window() -> dict[str, Any]:
+        if on_show_ui is not None:
+            on_show_ui()
+            return {"status": "shown"}
+        return {"status": "no_ui_attached"}
 
     @app.get("/v1/providers", dependencies=[Depends(verify_auth)])
     async def list_providers() -> dict[str, Any]:

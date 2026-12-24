@@ -54,6 +54,10 @@ class Settings(BaseModel):
     browser_channel: str = Field(
         default_factory=lambda: os.getenv("BROWSER_CHANNEL", "").strip()
     )
+    auto_popup_login: bool = Field(
+        default_factory=lambda: os.getenv("AUTO_POPUP_LOGIN", "true").strip().lower()
+        not in {"0", "false", "no", "off"}
+    )
     idle_timeout_seconds: int = Field(
         default_factory=lambda: int(os.getenv("IDLE_TIMEOUT_SECONDS", "600"))
     )

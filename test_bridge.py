@@ -392,6 +392,75 @@ def test_provider_crud_api_hot_reloads(tmp_path: Path) -> None:
         assert "poe" not in all_ids
 
 
+def test_runtime_state_colors_ready_working_error() -> None:
+    settings = _make_settings(auto_popup_login=False)
+    providers_cfg = load_providers_config(PROVIDERS_PATH)
+    fake_browser = _make_fake_browser()
+    fake_browser.is_running = True
+
+    app = create_app(
+        settings=settings,
+        providers_config=providers_cfg,
+        browser_manager=fake_browser,
+    )
+
+    class ExpiredAdapter:
+        async def send_message(self, page, messages, *, submodel=None, timeout_sec=120):
+            raise SessionExpiredError("deepseek", "login required")
+
+    with TestClient(app) as client:
+        h0 = client.get("/health").json()
+        assert h0["state"] == "ready"
+
+        with patch("bridge_service.get_adapter", return_value=ExpiredAdapter()):
+            r = client.post(
+                "/v1/chat/completions",
+                json={"model": "deepseek", "messages": [{"role": "user", "content": "hi"}]},
+            )
+            assert r.status_code == 401
+
+        h1 = client.get("/health").json()
+        assert h1["state"] == "error"
+        assert "deepseek" in h1["runtime"]["needs_login"]
+
+        r_clear = client.post("/v1/auth/clear-error")
+        assert r_clear.status_code == 200
+        assert r_clear.json()["state"] == "ready"
+        assert client.get("/health").json()["state"] == "ready"
+
+
+def test_relogin_endpoint_triggers_relogin() -> None:
+    settings = _make_settings(auto_popup_login=False)
+    providers_cfg = load_providers_config(PROVIDERS_PATH)
+    fake_browser = _make_fake_browser()
+    fake_browser.is_running = True
+
+    app = create_app(
+        settings=settings,
+        providers_config=providers_cfg,
+        browser_manager=fake_browser,
+    )
+    service = app.state.bridge_service
+    with patch.object(service, "schedule_relogin", return_value=["deepseek"]) as mock_sched:
+        with TestClient(app) as client:
+            r = client.post("/v1/auth/relogin/deepseek")
+            assert r.status_code == 202
+            assert r.json() == {"status": "relogin_started", "providers": ["deepseek"]}
+            mock_sched.assert_called_once_with("deepseek", is_auto=False)
+
+
+def test_tray_icon_generator_colors() -> None:
+    from tray_app import make_status_icon
+
+    blue = make_status_icon("ready", size=64).getpixel((32, 10))
+    green = make_status_icon("working", size=64).getpixel((32, 10))
+    red = make_status_icon("error", size=64).getpixel((32, 10))
+    # ready -> Blue dominant, working -> Green dominant, error -> Red dominant
+    assert blue[2] > blue[0] and blue[2] > blue[1]
+    assert green[1] > green[0] and green[1] > green[2]
+    assert red[0] > red[1] and red[0] > red[2]
+
+
 def test_models_and_health_endpoints() -> None:
     settings = _make_settings()
     providers_cfg = load_providers_config(PROVIDERS_PATH)

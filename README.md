@@ -176,13 +176,31 @@ copy .env.example .env
 
 # เปลี่ยนพอร์ตชั่วคราว
 .\.venv\Scripts\python.exe main.py --run --port 8080
-
-# หรือดับเบิลคลิก Windows Batch
-.\start_bridge.bat
-
-# หรือเปิดหน้า Web Chat & Dashboard UI ที่ http://127.0.0.1:8000/ (สตาร์ทเซิร์ฟเวอร์ให้อัตโนมัติถ้ายังไม่เปิด)
-.\open_web.bat
 ```
+
+#### เปิดแบบ Silent System Tray + WebView (แนะนำ ✨)
+
+```powershell
+# เปิดแบบไร้หน้าต่าง CMD + มีหน้าต่าง WebView + ย่อไป System Tray ได้
+.\start_tray.bat
+
+# หรือเริ่มแบบซ่อนลง System Tray ทันที
+.\start_tray.bat --minimized
+
+# หรือเปิดแบบมีหน้าต่าง Console ปกติ (สำหรับดู log สด / ดีบัก)
+.\start_bridge.bat
+```
+
+**สีสถานะบน System Tray (มุมขวาล่าง):**
+- 🔵 **สีน้ำเงิน** — พร้อมใช้งาน (`ready`)
+- 🟢 **สีเขียว** — กำลังทำงาน / กำลังประมวลผลคำขอหรือล็อกอิน (`working`)
+- 🔴 **สีแดง** — พบ Error หรือ Session หลุด / ต้องล็อกอินใหม่ (`error`)
+
+**ระบบ Auto Re-Login (ไม่แว่บ Chrome เบื้องหลัง):**
+- แนะนำตั้ง `BROWSER_MODE=headless` ใน `.env` เพื่อไม่ให้หน้าต่าง Chrome แว่บบน Taskbar
+- หากเว็บใด Session หลุดหรือเจอหน้ายืนยันตัวตน ระบบจะเปลี่ยนไอคอนเป็น 🔴 สีแดง, แจ้งเตือนผ่าน System Tray + แถบแดงในหน้า WebView และสามารถเด้ง **Chrome ปกติ** ขึ้นมาให้ล็อกอินใหม่ได้ทันที (`AUTO_POPUP_LOGIN=true` หรือกดปุ่ม **🔐 เปิด Chrome ล็อกอินใหม่**)
+- ปิดหน้าต่าง WebView (`X`) จะซ่อนลง System Tray — หากต้องการปิดโปรแกรมจริงให้คลิกขวาไอคอน → **ออกจากโปรแกรม (Quit)**
+- Log ทั้งหมดถูกบันทึกไว้ที่ `logs/bridge.log`
 
 ### หน้าเว็บแชทในตัว (Built-in Web UI)
 เมื่อเปิด `http://127.0.0.1:8000/` (หรือดับเบิลคลิก `open_web.bat`) จะมีหน้า Dashboard + Chat UI ครบในตัว ไม่ต้องลง Frontend เพิ่ม:

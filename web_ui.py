@@ -91,16 +91,35 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     background: var(--panel-alt);
     color: var(--muted);
   }
-  .status-pill.ok {
-    border-color: rgba(63, 185, 80, 0.4);
+  .status-pill.ready {
+    border-color: rgba(47, 129, 247, 0.5);
+    background: var(--accent-soft);
+    color: #79c0ff;
+  }
+  .status-pill.working, .status-pill.ok {
+    border-color: rgba(63, 185, 80, 0.45);
     background: var(--green-soft);
     color: var(--green);
   }
-  .status-pill.err {
-    border-color: rgba(248, 81, 73, 0.45);
-    background: rgba(248, 81, 73, 0.14);
+  .status-pill.error, .status-pill.err {
+    border-color: rgba(248, 81, 73, 0.5);
+    background: rgba(248, 81, 73, 0.16);
     color: var(--red);
   }
+  .alert-bar {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 20px;
+    background: rgba(248, 81, 73, 0.14);
+    border-bottom: 1px solid rgba(248, 81, 73, 0.4);
+    color: #ffd0cc;
+    font-size: 13px;
+    flex-shrink: 0;
+  }
+  .alert-bar.open { display: flex; }
+  .alert-bar-actions { display: flex; gap: 8px; flex-shrink: 0; }
   .dot {
     width: 7px;
     height: 7px;
@@ -524,6 +543,14 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     </div>
   </header>
 
+  <div id="alertBar" class="alert-bar">
+    <span id="alertText">พบปัญหาการเชื่อมต่อหรือ Login หลุด</span>
+    <div class="alert-bar-actions">
+      <button id="reloginAlertBtn" class="btn primary" type="button">🔐 เปิด Chrome ล็อกอินใหม่</button>
+      <button id="clearAlertBtn" class="btn" type="button">ล้างแจ้งเตือน</button>
+    </div>
+  </div>
+
   <div class="layout">
     <aside>
       <div class="aside-scroll" id="modelList">
@@ -747,6 +774,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     return btn;
   }
 
+  let lastErrorProvider = null;
+  const alertBar = document.getElementById('alertBar');
+  const alertText = document.getElementById('alertText');
+
   async function refreshStatusAndModels() {
     try {
       const [hRes, mRes] = await Promise.all([fetch('/health'), fetch('/v1/models')]);
@@ -754,18 +785,63 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       const modelsData = await mRes.json();
       const tabCount = health?.browser?.open_tab_count ?? 0;
       const mode = health?.browser?.mode ?? 'unknown';
+      const runtime = health?.runtime || {};
+      const state = health?.state || runtime.state || 'ready';
       openTabs = new Set(health?.open_tabs || []);
-      statusPill.className = 'status-pill ok';
-      statusPill.innerHTML = `<span class="dot"></span>ออนไลน์ · ${mode} · ${tabCount} แท็บ`;
+
+      if (state === 'working') {
+        statusPill.className = 'status-pill working';
+        const activeLabel = runtime.relogin_in_progress
+          ? `กำลังเปิด Chrome ล็อกอิน (${runtime.relogin_in_progress})`
+          : `กำลังทำงาน (${(runtime.active_providers || []).join(', ') || '...'})`;
+        statusPill.innerHTML = `<span class="dot"></span>${activeLabel}`;
+      } else if (state === 'error') {
+        statusPill.className = 'status-pill error';
+        statusPill.innerHTML = `<span class="dot"></span>พบข้อผิดพลาด / ต้องล็อกอินใหม่`;
+      } else {
+        statusPill.className = 'status-pill ready';
+        statusPill.innerHTML = `<span class="dot"></span>พร้อมใช้งาน · ${mode} · ${tabCount} แท็บ`;
+      }
+
+      const needsLogin = runtime.needs_login || {};
+      const loginIds = Object.keys(needsLogin);
+      if (loginIds.length > 0) {
+        lastErrorProvider = loginIds[0];
+        alertText.textContent = `Session หลุดหรือต้องยืนยันตัวตน: ${loginIds.join(', ')} — กดปุ่มเพื่อเปิด Chrome ล็อกอินใหม่`;
+        alertBar.classList.add('open');
+      } else if (runtime.last_error) {
+        lastErrorProvider = null;
+        alertText.textContent = `Error [${runtime.last_error.provider}]: ${runtime.last_error.message}`;
+        alertBar.classList.add('open');
+      } else {
+        lastErrorProvider = null;
+        alertBar.classList.remove('open');
+      }
+
       tabInfo.textContent = tabCount > 0
         ? `แท็บที่เปิดอยู่: ${Array.from(openTabs).join(', ')}`
         : 'Lazy tabs: 0 (ประหยัด RAM)';
       renderModels(modelsData.data || []);
     } catch (err) {
-      statusPill.className = 'status-pill err';
+      statusPill.className = 'status-pill error';
       statusPill.innerHTML = '<span class="dot"></span>เชื่อมต่อไม่ได้';
     }
   }
+
+  document.getElementById('reloginAlertBtn').addEventListener('click', async () => {
+    const endpoint = lastErrorProvider
+      ? `/v1/auth/relogin/${encodeURIComponent(lastErrorProvider)}`
+      : '/v1/auth/relogin';
+    await fetch(endpoint, { method: 'POST' });
+    setTimeout(refreshStatusAndModels, 400);
+  });
+
+  document.getElementById('clearAlertBtn').addEventListener('click', async () => {
+    await fetch('/v1/auth/clear-error', { method: 'POST' });
+    refreshStatusAndModels();
+  });
+
+  setInterval(refreshStatusAndModels, 3000);
 
   function appendMessage(role, text, meta) {
     if (emptyState && emptyState.parentElement) emptyState.remove();
