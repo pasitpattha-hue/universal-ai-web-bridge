@@ -22,7 +22,18 @@ import uvicorn
 
 from api import create_app
 from browser_manager import BrowserManager
-from config import ProvidersConfig, Settings, load_providers_config
+from config import (
+    DEFAULT_INPUT_SELECTOR,
+    DEFAULT_RESPONSE_SELECTOR,
+    DEFAULT_STOP_SELECTOR,
+    DEFAULT_SUBMIT_SELECTOR,
+    ProviderConfig,
+    ProvidersConfig,
+    Settings,
+    add_or_update_provider,
+    load_providers_config,
+    validate_provider_id,
+)
 
 
 def _configure_logging(level_name: str) -> None:
@@ -202,6 +213,72 @@ async def _run_inspect(
     return 0
 
 
+def _run_add_provider(settings: Settings, args: argparse.Namespace) -> int:
+    print("=" * 70)
+    print("เพิ่มหน้าเว็บ AI ฟรีใหม่เข้า providers.json")
+    print("=" * 70)
+    raw_id = args.id or input("1) Model ID (อังกฤษพิมพ์เล็ก เช่น poe, coze, metaai): ").strip()
+    try:
+        pid = validate_provider_id(raw_id)
+    except ValueError as exc:
+        print(f"[ERROR] {exc}", file=sys.stderr)
+        return 1
+
+    name = (args.name or input(f"2) ชื่อแสดงผล (เช่น Poe AI) [{pid}]: ").strip()) or pid
+    url = args.url or input("3) URL หน้าแชท (เช่น https://poe.com/): ").strip()
+    if not (url.startswith("http://") or url.startswith("https://")):
+        print("[ERROR] URL ต้องขึ้นต้นด้วย http:// หรือ https://", file=sys.stderr)
+        return 1
+
+    group = (args.group or input("4) กลุ่ม (thai_multi / chinese / global / other) [other]: ").strip() or "other").lower()
+    if args.no_login:
+        requires_login = False
+    elif args.id and args.url:
+        requires_login = True
+    else:
+        ans = input("5) เว็บนี้ต้องล็อกอินหรือไม่? (Y/n): ").strip().lower()
+        requires_login = ans not in {"n", "no"}
+
+    provider = ProviderConfig(
+        id=pid,
+        display_name=name,
+        group=group,
+        url=url,
+        enabled=True,
+        requires_login=requires_login,
+        adapter="base",
+        input_selector=DEFAULT_INPUT_SELECTOR,
+        submit_selector=DEFAULT_SUBMIT_SELECTOR,
+        response_selector=DEFAULT_RESPONSE_SELECTOR,
+        stop_button_selector=DEFAULT_STOP_SELECTOR,
+        login_indicators=(
+            ["button:has-text('Sign in')", "button:has-text('Log in')", "input[type='password']"]
+            if requires_login
+            else []
+        ),
+        rate_limit_keywords=["rate limit", "too many requests", "limit reached", "quota"],
+    )
+    updated_cfg = add_or_update_provider(
+        settings.providers_path,
+        provider,
+        add_to_fallback=True,
+        add_to_setup_defaults=True,
+    )
+    print()
+    print(f"บันทึก '{pid}' ({name}) ลงใน {settings.providers_path} เรียบร้อยแล้ว!")
+    print(f"  - URL: {url}")
+    print(f"  - ใช้ได้ใน --setup, auto fallback และซิงก์เข้า Cherry Studio ได้ด้วย setup_cherry.bat")
+
+    should_open = bool(args.open_setup)
+    if not should_open and not (args.id and args.url):
+        open_ans = input(f"\nต้องการเปิด Chrome เพื่อล็อกอิน '{pid}' ทันทีเลยหรือไม่? (y/N): ").strip().lower()
+        should_open = open_ans in {"y", "yes"}
+
+    if should_open:
+        return asyncio.run(_run_setup(settings, updated_cfg, [pid], False))
+    return 0
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Universal Free AI Web Bridge (OpenAI-compatible local API)"
@@ -212,6 +289,11 @@ def _build_parser() -> argparse.ArgumentParser:
         nargs="*",
         metavar="PROVIDER",
         help="Open visible 1280x800 Chrome to log in and save sessions (optional provider IDs)",
+    )
+    mode_group.add_argument(
+        "--add-provider",
+        action="store_true",
+        help="Add a new free AI website into providers.json (interactive or via --id/--name/--url)",
     )
     mode_group.add_argument(
         "--run",
@@ -234,6 +316,12 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="With --setup: open all enabled providers",
     )
+    parser.add_argument("--id", default=None, help="With --add-provider: provider model ID")
+    parser.add_argument("--name", default=None, help="With --add-provider: display name")
+    parser.add_argument("--url", default=None, help="With --add-provider: chat URL")
+    parser.add_argument("--group", default=None, help="With --add-provider: group name")
+    parser.add_argument("--no-login", action="store_true", help="With --add-provider: site needs no login")
+    parser.add_argument("--open-setup", action="store_true", help="With --add-provider: open Chrome to login right after adding")
     display_group = parser.add_mutually_exclusive_group()
     display_group.add_argument(
         "--offscreen",
@@ -277,6 +365,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.list:
         _print_providers(providers_cfg)
         return 0
+
+    if args.add_provider:
+        return _run_add_provider(settings, args)
 
     if args.setup is not None:
         return asyncio.run(_run_setup(settings, providers_cfg, args.setup, args.all))

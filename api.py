@@ -15,7 +15,20 @@ from pydantic import BaseModel, Field
 from adapters.exceptions import ProviderError
 from bridge_service import BridgeService, format_openai_response, format_openai_stream
 from browser_manager import BrowserManager
-from config import ProvidersConfig, Settings, load_providers_config
+from config import (
+    DEFAULT_INPUT_SELECTOR,
+    DEFAULT_RESPONSE_SELECTOR,
+    DEFAULT_STOP_SELECTOR,
+    DEFAULT_SUBMIT_SELECTOR,
+    ProviderConfig,
+    ProvidersConfig,
+    Settings,
+    add_or_update_provider,
+    delete_provider_from_config,
+    load_providers_config,
+    update_provider_fields,
+    validate_provider_id,
+)
 from web_ui import DASHBOARD_HTML
 
 logger = logging.getLogger(__name__)
@@ -32,6 +45,34 @@ class ChatCompletionRequest(BaseModel):
     stream: bool = False
     temperature: float | None = None
     max_tokens: int | None = None
+
+
+class ProviderCreateRequest(BaseModel):
+    id: str
+    display_name: str
+    url: str
+    group: str = "other"
+    requires_login: bool = True
+    enabled: bool = True
+    adapter: str = "base"
+    input_selector: str = ""
+    submit_selector: str = ""
+    response_selector: str = ""
+    stop_button_selector: str = ""
+    add_to_fallback: bool = True
+    add_to_setup_defaults: bool = True
+
+
+class ProviderUpdateRequest(BaseModel):
+    display_name: str | None = None
+    url: str | None = None
+    group: str | None = None
+    enabled: bool | None = None
+    requires_login: bool | None = None
+    input_selector: str | None = None
+    submit_selector: str | None = None
+    response_selector: str | None = None
+    stop_button_selector: str | None = None
 
 
 def create_app(
@@ -105,15 +146,23 @@ def create_app(
             },
         )
 
+    def _current_providers() -> ProvidersConfig:
+        return app.state.providers_config
+
+    def _set_providers(new_cfg: ProvidersConfig) -> None:
+        app.state.providers_config = new_cfg
+        service.providers_config = new_cfg
+
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     async def web_dashboard() -> HTMLResponse:
         return HTMLResponse(content=DASHBOARD_HTML)
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
-        enabled = [p.id for p in providers_cfg.get_enabled_providers()]
-        disabled = [p.id for p in providers_cfg.providers.values() if not p.enabled]
-        fallback = [p.id for p in providers_cfg.get_fallback_providers()]
+        pcfg = _current_providers()
+        enabled = [p.id for p in pcfg.get_enabled_providers()]
+        disabled = [p.id for p in pcfg.providers.values() if not p.enabled]
+        fallback = [p.id for p in pcfg.get_fallback_providers()]
         browser_status = browser_mgr.get_status()
         return {
             "status": "ok",
@@ -126,13 +175,99 @@ def create_app(
             "open_tabs": list(browser_status.get("open_tabs", {}).keys()),
         }
 
+    @app.get("/v1/providers", dependencies=[Depends(verify_auth)])
+    async def list_providers() -> dict[str, Any]:
+        pcfg = _current_providers()
+        return {
+            "providers": [p.model_dump() for p in pcfg.providers.values()],
+            "fallback_order": list(pcfg.fallback_order),
+            "setup_defaults": list(pcfg.setup_defaults),
+        }
+
+    @app.post("/v1/providers", status_code=201, dependencies=[Depends(verify_auth)])
+    async def create_provider(payload: ProviderCreateRequest) -> dict[str, Any]:
+        try:
+            pid = validate_provider_id(payload.id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        url = payload.url.strip()
+        if not (url.startswith("http://") or url.startswith("https://")):
+            raise HTTPException(status_code=400, detail="URL must start with http:// or https://")
+
+        display_name = payload.display_name.strip() or pid
+        provider = ProviderConfig(
+            id=pid,
+            display_name=display_name,
+            group=(payload.group or "other").strip().lower(),
+            url=url,
+            enabled=payload.enabled,
+            requires_login=payload.requires_login,
+            adapter=(payload.adapter or "base").strip().lower(),
+            input_selector=payload.input_selector.strip() or DEFAULT_INPUT_SELECTOR,
+            submit_selector=payload.submit_selector.strip() or DEFAULT_SUBMIT_SELECTOR,
+            response_selector=payload.response_selector.strip() or DEFAULT_RESPONSE_SELECTOR,
+            stop_button_selector=payload.stop_button_selector.strip() or DEFAULT_STOP_SELECTOR,
+            login_indicators=(
+                ["button:has-text('Sign in')", "button:has-text('Log in')", "input[type='password']"]
+                if payload.requires_login
+                else []
+            ),
+            rate_limit_keywords=["rate limit", "too many requests", "limit reached", "quota"],
+        )
+        new_cfg = add_or_update_provider(
+            cfg.providers_path,
+            provider,
+            add_to_fallback=payload.add_to_fallback,
+            add_to_setup_defaults=payload.add_to_setup_defaults,
+        )
+        _set_providers(new_cfg)
+        return {"status": "ok", "provider": new_cfg.providers[pid].model_dump()}
+
+    @app.patch("/v1/providers/{provider_id}", dependencies=[Depends(verify_auth)])
+    async def patch_provider(provider_id: str, payload: ProviderUpdateRequest) -> dict[str, Any]:
+        updates = payload.model_dump(exclude_none=True)
+        if "url" in updates and not (
+            updates["url"].startswith("http://") or updates["url"].startswith("https://")
+        ):
+            raise HTTPException(status_code=400, detail="URL must start with http:// or https://")
+        try:
+            new_cfg = update_provider_fields(cfg.providers_path, provider_id, updates)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=f"Provider '{provider_id}' not found") from exc
+        _set_providers(new_cfg)
+        pid = provider_id.strip().lower()
+        return {"status": "ok", "provider": new_cfg.providers[pid].model_dump()}
+
+    @app.delete("/v1/providers/{provider_id}", dependencies=[Depends(verify_auth)])
+    async def remove_provider(provider_id: str) -> dict[str, Any]:
+        pid = provider_id.strip().lower()
+        try:
+            new_cfg = delete_provider_from_config(cfg.providers_path, pid)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=f"Provider '{pid}' not found") from exc
+        await browser_mgr.close_tab(pid)
+        _set_providers(new_cfg)
+        return {"status": "ok", "deleted": pid}
+
+    @app.post("/v1/providers/reload", dependencies=[Depends(verify_auth)])
+    async def reload_providers() -> dict[str, Any]:
+        new_cfg = load_providers_config(cfg.providers_path)
+        _set_providers(new_cfg)
+        return {
+            "status": "ok",
+            "total": len(new_cfg.providers),
+            "enabled": len(new_cfg.get_enabled_providers()),
+        }
+
     @app.get("/v1/models", dependencies=[Depends(verify_auth)])
     @app.get("/models", dependencies=[Depends(verify_auth)], include_in_schema=False)
     @app.get("/v1/v1/models", dependencies=[Depends(verify_auth)], include_in_schema=False)
     async def list_models() -> dict[str, Any]:
+        pcfg = _current_providers()
         created = int(time.time())
-        enabled = providers_cfg.get_enabled_providers()
-        fallback_ids = [p.id for p in providers_cfg.get_fallback_providers()]
+        enabled = pcfg.get_enabled_providers()
+        fallback_ids = [p.id for p in pcfg.get_fallback_providers()]
         models: list[dict[str, Any]] = [
             {
                 "id": "auto",

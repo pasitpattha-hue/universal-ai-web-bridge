@@ -357,10 +357,151 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     padding: 0 20px 10px;
     background: var(--panel);
   }
+  .btn.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+  .btn.primary:hover {
+    background: #1f6feb;
+    border-color: #1f6feb;
+  }
+  .btn.danger {
+    color: var(--red);
+    border-color: rgba(248, 81, 73, 0.45);
+  }
+  .btn.danger:hover {
+    background: rgba(248, 81, 73, 0.14);
+    border-color: var(--red);
+  }
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(1, 4, 9, 0.72);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    z-index: 50;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    width: 100%;
+    max-width: 560px;
+    max-height: 90vh;
+    overflow-y: auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 20px;
+    box-shadow: 0 24px 60px rgba(0,0,0,0.6);
+  }
+  .modal h2 {
+    font-size: 16px;
+    margin-bottom: 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .form-row {
+    margin-bottom: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .form-row label { font-size: 12px; color: var(--muted); }
+  .form-row input, .form-row select {
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 11px;
+    font-size: 13px;
+    font-family: inherit;
+  }
+  .form-row input:focus, .form-row select:focus {
+    outline: none;
+    border-color: var(--accent);
+  }
+  .form-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .check-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    font-size: 12.5px;
+    color: var(--text);
+    margin-bottom: 6px;
+  }
+  details.adv {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 12px;
+    margin: 10px 0 14px;
+    background: var(--panel-alt);
+  }
+  details.adv summary {
+    font-size: 12px;
+    color: var(--muted);
+    cursor: pointer;
+    user-select: none;
+  }
+  details.adv[open] summary { margin-bottom: 10px; color: var(--text); }
+  .modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .notice {
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 12.5px;
+    line-height: 1.5;
+    margin-bottom: 12px;
+    border: 1px solid var(--border);
+    background: var(--panel-alt);
+  }
+  .notice.ok {
+    border-color: rgba(63, 185, 80, 0.45);
+    background: var(--green-soft);
+    color: #b7f2c2;
+  }
+  .notice.err {
+    border-color: rgba(248, 81, 73, 0.45);
+    background: rgba(248, 81, 73, 0.14);
+    color: #ffb4ae;
+  }
+  .provider-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: var(--panel-alt);
+    margin-bottom: 8px;
+  }
+  .provider-row-info { min-width: 0; flex: 1; }
+  .provider-row-info strong { font-size: 13px; display: block; }
+  .provider-row-info span {
+    font-size: 11px;
+    color: var(--muted);
+    font-family: 'Cascadia Code', 'Consolas', monospace;
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   @media (max-width: 820px) {
     .layout { grid-template-columns: 1fr; }
     aside { display: none; }
     .msg { max-width: 94%; }
+    .form-grid { grid-template-columns: 1fr; }
   }
 </style>
 </head>
@@ -374,6 +515,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       </div>
     </div>
     <div class="top-actions">
+      <button id="openAddTopBtn" class="btn primary" type="button">+ เพิ่มเว็บ AI ใหม่</button>
       <span id="statusPill" class="status-pill"><span class="dot"></span>กำลังตรวจสอบ...</span>
       <button id="refreshBtn" class="btn" type="button">รีเฟรชสถานะ</button>
       <a class="link-btn" href="/docs" target="_blank" rel="noopener">Swagger /docs</a>
@@ -388,7 +530,9 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         <div class="section-label">กำลังโหลดโมเดล...</div>
       </div>
       <div class="aside-footer">
-        <label for="submodelInput" style="font-size:11px;color:var(--muted);">Sub-model (ไม่บังคับ เช่น <code>typhoon-2</code>)</label>
+        <button id="openAddBtn" class="btn primary" type="button">+ เพิ่มเว็บ AI ใหม่</button>
+        <button id="openManageBtn" class="btn" type="button">จัดการเว็บทั้งหมด</button>
+        <label for="submodelInput" style="font-size:11px;color:var(--muted);margin-top:4px;">Sub-model (ไม่บังคับ เช่น <code>typhoon-2</code>)</label>
         <input id="submodelInput" class="submodel-input" type="text" placeholder="เช่น typhoon-2 หรือ 2.5-Flash" />
         <button id="clearBtn" class="btn" type="button">ล้างประวัติแชท</button>
       </div>
@@ -416,6 +560,84 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       </div>
       <div class="hint">Base URL สำหรับ Cursor / Cline / Roo Code / n8n: <code>http://127.0.0.1:8000/v1</code> · API Key: <code>local</code></div>
     </main>
+  </div>
+
+  <!-- Modal: Add New AI Website -->
+  <div id="addModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal">
+      <h2>
+        <span>+ เพิ่มหน้าเว็บ AI ฟรีใหม่</span>
+        <button id="closeAddBtn" class="btn" type="button">ปิด</button>
+      </h2>
+      <div id="addNotice" class="notice" style="display:none;"></div>
+      <form id="addProviderForm">
+        <div class="form-grid">
+          <div class="form-row">
+            <label for="pId">Model ID (อังกฤษพิมพ์เล็ก ไม่มีเว้นวรรค)*</label>
+            <input id="pId" required placeholder="เช่น poe, coze, metaai" pattern="[a-zA-Z0-9][a-zA-Z0-9_-]{1,31}" />
+          </div>
+          <div class="form-row">
+            <label for="pGroup">กลุ่ม</label>
+            <select id="pGroup">
+              <option value="thai_multi">ไทย / Multi-Model</option>
+              <option value="chinese">จีน (Chinese AI)</option>
+              <option value="global">สากล (Global AI)</option>
+              <option value="other" selected>อื่นๆ</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <label for="pName">ชื่อเว็บแสดงผล*</label>
+          <input id="pName" required placeholder="เช่น Poe AI" />
+        </div>
+        <div class="form-row">
+          <label for="pUrl">URL หน้าแชท*</label>
+          <input id="pUrl" type="url" required placeholder="https://poe.com/" />
+        </div>
+        <label class="check-row"><input id="pLogin" type="checkbox" checked /> เว็บนี้ต้องล็อกอิน (requires_login)</label>
+        <label class="check-row"><input id="pFallback" type="checkbox" checked /> เพิ่มเข้า Auto-Fallback อัตโนมัติ</label>
+        <label class="check-row"><input id="pSetupDef" type="checkbox" checked /> เปิดอัตโนมัติตอนรัน Setup ล็อกอิน (start_setup.bat)</label>
+
+        <details class="adv">
+          <summary>ตั้งค่า CSS Selectors ขั้นสูง (ไม่บังคับ — เว้นว่างใช้ค่าอัตโนมัติได้)</summary>
+          <div class="form-row">
+            <label for="pInputSel">Input Selector</label>
+            <input id="pInputSel" placeholder="เว้นว่าง = ตรวจจับ textarea / contenteditable อัตโนมัติ" />
+          </div>
+          <div class="form-row">
+            <label for="pSubmitSel">Submit Button Selector</label>
+            <input id="pSubmitSel" placeholder="เว้นว่าง = ตรวจจับปุ่ม Send อัตโนมัติ" />
+          </div>
+          <div class="form-row">
+            <label for="pRespSel">Response Selector</label>
+            <input id="pRespSel" placeholder="เว้นว่าง = ตรวจจับ markdown / prose อัตโนมัติ" />
+          </div>
+          <div class="form-row">
+            <label for="pStopSel">Stop Button Selector</label>
+            <input id="pStopSel" placeholder="เว้นว่าง = ตรวจจับปุ่ม Stop อัตโนมัติ" />
+          </div>
+        </details>
+
+        <div class="modal-actions">
+          <button id="cancelAddBtn" class="btn" type="button">ยกเลิก</button>
+          <button id="saveAddBtn" class="btn primary" type="submit">บันทึกเว็บใหม่</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Manage Providers -->
+  <div id="manageModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal" style="max-width:640px;">
+      <h2>
+        <span>จัดการหน้าเว็บ AI ทั้งหมด</span>
+        <button id="closeManageBtn" class="btn" type="button">ปิด</button>
+      </h2>
+      <div class="notice">
+        หลังเพิ่มเว็บใหม่ หากต้องล็อกอินให้ปิด Bridge แล้วเปิด <code>start_setup.bat &lt;model_id&gt;</code> (หรือ <code>start_setup_all.bat</code> เพื่อเปิดล็อกอินทุกเว็บทีเดียว) · ซิงก์เข้า Cherry Studio ด้วย <code>setup_cherry.bat</code>
+      </div>
+      <div id="manageList">กำลังโหลด...</div>
+    </div>
   </div>
 
 <script>
@@ -639,6 +861,148 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       }
       sendMessage(btn.dataset.prompt);
     });
+  });
+
+  // --- Add & Manage Providers Modals ---
+  const addModal = document.getElementById('addModal');
+  const manageModal = document.getElementById('manageModal');
+  const addNotice = document.getElementById('addNotice');
+  const addForm = document.getElementById('addProviderForm');
+  const manageList = document.getElementById('manageList');
+
+  function openAddModal() {
+    addNotice.style.display = 'none';
+    addModal.classList.add('open');
+    document.getElementById('pId').focus();
+  }
+  function closeAddModal() { addModal.classList.remove('open'); }
+  function closeManageModal() { manageModal.classList.remove('open'); }
+
+  document.getElementById('openAddBtn').addEventListener('click', openAddModal);
+  document.getElementById('openAddTopBtn').addEventListener('click', openAddModal);
+  document.getElementById('closeAddBtn').addEventListener('click', closeAddModal);
+  document.getElementById('cancelAddBtn').addEventListener('click', closeAddModal);
+  document.getElementById('closeManageBtn').addEventListener('click', closeManageModal);
+  addModal.addEventListener('click', (e) => { if (e.target === addModal) closeAddModal(); });
+  manageModal.addEventListener('click', (e) => { if (e.target === manageModal) closeManageModal(); });
+
+  addForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const saveBtn = document.getElementById('saveAddBtn');
+    saveBtn.disabled = true;
+    addNotice.style.display = 'none';
+    const payload = {
+      id: document.getElementById('pId').value.trim().toLowerCase(),
+      display_name: document.getElementById('pName').value.trim(),
+      url: document.getElementById('pUrl').value.trim(),
+      group: document.getElementById('pGroup').value,
+      requires_login: document.getElementById('pLogin').checked,
+      add_to_fallback: document.getElementById('pFallback').checked,
+      add_to_setup_defaults: document.getElementById('pSetupDef').checked,
+      input_selector: document.getElementById('pInputSel').value.trim(),
+      submit_selector: document.getElementById('pSubmitSel').value.trim(),
+      response_selector: document.getElementById('pRespSel').value.trim(),
+      stop_button_selector: document.getElementById('pStopSel').value.trim(),
+    };
+    try {
+      const res = await fetch('/v1/providers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        addNotice.className = 'notice err';
+        addNotice.textContent = data?.detail || 'เพิ่มเว็บไม่สำเร็จ';
+        addNotice.style.display = 'block';
+        return;
+      }
+      const pid = data.provider.id;
+      addNotice.className = 'notice ok';
+      addNotice.innerHTML =
+        `เพิ่ม <b>${pid}</b> เรียบร้อยแล้วและพร้อมแสดงในรายการทันที!<br />` +
+        `• หากต้องล็อกอิน: ปิด Bridge แล้วรัน <code>start_setup.bat ${pid}</code> (หรือ <code>start_setup_all.bat</code>)<br />` +
+        `• หากใช้ Cherry Studio: ปิด Cherry แล้วรัน <code>setup_cherry.bat</code> เพื่อซิงก์โมเดลใหม่เข้าไปครับ`;
+      addNotice.style.display = 'block';
+      selectedModel = pid;
+      addForm.reset();
+      document.getElementById('pLogin').checked = true;
+      document.getElementById('pFallback').checked = true;
+      document.getElementById('pSetupDef').checked = true;
+      await refreshStatusAndModels();
+    } catch (err) {
+      addNotice.className = 'notice err';
+      addNotice.textContent = `เกิดข้อผิดพลาด: ${err.message}`;
+      addNotice.style.display = 'block';
+    } finally {
+      saveBtn.disabled = false;
+    }
+  });
+
+  async function loadManageList() {
+    manageList.textContent = 'กำลังโหลด...';
+    try {
+      const res = await fetch('/v1/providers');
+      const data = await res.json();
+      const providers = data.providers || [];
+      manageList.innerHTML = '';
+      if (!providers.length) {
+        manageList.textContent = 'ยังไม่มีเว็บในรายการ';
+        return;
+      }
+      providers.forEach((p) => {
+        const row = document.createElement('div');
+        row.className = 'provider-row';
+
+        const info = document.createElement('div');
+        info.className = 'provider-row-info';
+        const title = document.createElement('strong');
+        title.textContent = `${p.display_name} (${p.id})`;
+        const url = document.createElement('span');
+        url.textContent = `${p.enabled ? 'ENABLED' : 'DISABLED'} · ${p.requires_login ? 'login' : 'no-login'} · ${p.url}`;
+        info.appendChild(title);
+        info.appendChild(url);
+
+        const actions = document.createElement('div');
+        actions.className = 'badges';
+        const toggleBtn = document.createElement('button');
+        toggleBtn.type = 'button';
+        toggleBtn.className = 'btn';
+        toggleBtn.textContent = p.enabled ? 'ปิดใช้งาน' : 'เปิดใช้งาน';
+        toggleBtn.addEventListener('click', async () => {
+          await fetch(`/v1/providers/${encodeURIComponent(p.id)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: !p.enabled }),
+          });
+          await Promise.all([loadManageList(), refreshStatusAndModels()]);
+        });
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn danger';
+        delBtn.textContent = 'ลบ';
+        delBtn.addEventListener('click', async () => {
+          if (!confirm(`ลบ '${p.display_name}' (${p.id}) ออกจาก providers.json หรือไม่?`)) return;
+          await fetch(`/v1/providers/${encodeURIComponent(p.id)}`, { method: 'DELETE' });
+          if (selectedModel === p.id) selectedModel = 'auto';
+          await Promise.all([loadManageList(), refreshStatusAndModels()]);
+        });
+
+        actions.appendChild(toggleBtn);
+        actions.appendChild(delBtn);
+        row.appendChild(info);
+        row.appendChild(actions);
+        manageList.appendChild(row);
+      });
+    } catch (err) {
+      manageList.textContent = `โหลดไม่สำเร็จ: ${err.message}`;
+    }
+  }
+
+  document.getElementById('openManageBtn').addEventListener('click', () => {
+    manageModal.classList.add('open');
+    loadManageList();
   });
 
   refreshStatusAndModels();

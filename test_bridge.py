@@ -33,7 +33,17 @@ from adapters.exceptions import (
 from api import create_app
 from bridge_service import BridgeService
 from browser_manager import BrowserManager, TabState
-from config import ProviderConfig, ProvidersConfig, Settings, load_providers_config
+from config import (
+    DEFAULT_INPUT_SELECTOR,
+    DEFAULT_RESPONSE_SELECTOR,
+    ProviderConfig,
+    ProvidersConfig,
+    Settings,
+    add_or_update_provider,
+    delete_provider_from_config,
+    load_providers_config,
+    validate_provider_id,
+)
 from configure_cherry import PROVIDER_ID as CHERRY_PROVIDER_ID, configure_cherry_db
 from main import _build_setup_chrome_cmd
 
@@ -302,6 +312,84 @@ def test_configure_cherry_db_is_idempotent_with_backup(tmp_path: Path) -> None:
     con.close()
     assert p_count == 1
     assert m_count == 17
+
+
+def test_provider_validation_and_persistence(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "providers.json"
+    cfg_path.write_text(PROVIDERS_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        validate_provider_id("auto")
+    with pytest.raises(ValueError):
+        validate_provider_id("bad id!")
+    assert validate_provider_id("  Poe_AI ") == "poe_ai"
+
+    new_p = ProviderConfig(
+        id="poe",
+        display_name="Poe AI",
+        group="global",
+        url="https://poe.com/",
+        enabled=True,
+        requires_login=True,
+        input_selector=DEFAULT_INPUT_SELECTOR,
+        response_selector=DEFAULT_RESPONSE_SELECTOR,
+    )
+    updated = add_or_update_provider(cfg_path, new_p, add_to_fallback=True, add_to_setup_defaults=True)
+    assert "poe" in updated.providers
+    assert "poe" in updated.fallback_order
+    assert "poe" in updated.setup_defaults
+
+    after_del = delete_provider_from_config(cfg_path, "poe")
+    assert "poe" not in after_del.providers
+    assert "poe" not in after_del.fallback_order
+    assert "poe" not in after_del.setup_defaults
+
+
+def test_provider_crud_api_hot_reloads(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "providers.json"
+    cfg_path.write_text(PROVIDERS_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+    settings = _make_settings(providers_file=str(cfg_path))
+    fake_browser = _make_fake_browser()
+
+    app = create_app(
+        settings=settings,
+        providers_config=load_providers_config(cfg_path),
+        browser_manager=fake_browser,
+    )
+    with TestClient(app) as client:
+        # 1) Create with blank selectors -> fills smart defaults & hot-reloads /v1/models
+        r_create = client.post(
+            "/v1/providers",
+            json={
+                "id": "poe",
+                "display_name": "Poe AI",
+                "url": "https://poe.com/",
+                "group": "global",
+                "requires_login": True,
+            },
+        )
+        assert r_create.status_code == 201
+        created = r_create.json()["provider"]
+        assert created["id"] == "poe"
+        assert created["input_selector"] == DEFAULT_INPUT_SELECTOR
+        assert created["response_selector"] == DEFAULT_RESPONSE_SELECTOR
+
+        models_after_add = [m["id"] for m in client.get("/v1/models").json()["data"]]
+        assert "poe" in models_after_add
+        assert "poe" in client.get("/health").json()["enabled_providers"]
+
+        # 2) Patch enabled=False -> immediately removed from /v1/models
+        r_patch = client.patch("/v1/providers/poe", json={"enabled": False})
+        assert r_patch.status_code == 200
+        models_after_disable = [m["id"] for m in client.get("/v1/models").json()["data"]]
+        assert "poe" not in models_after_disable
+
+        # 3) Delete -> removes from config and closes open tab
+        r_del = client.delete("/v1/providers/poe")
+        assert r_del.status_code == 200
+        fake_browser.close_tab.assert_awaited_with("poe")
+        all_ids = [p["id"] for p in client.get("/v1/providers").json()["providers"]]
+        assert "poe" not in all_ids
 
 
 def test_models_and_health_endpoints() -> None:

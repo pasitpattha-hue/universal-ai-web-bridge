@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,31 @@ from pydantic import BaseModel, Field
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
+
+DEFAULT_INPUT_SELECTOR = (
+    "textarea, div[contenteditable='true'][role='textbox'], div[contenteditable='true'], input[type='text']"
+)
+DEFAULT_SUBMIT_SELECTOR = (
+    "button[type='submit'], button[aria-label*='Send' i], button[aria-label*='Submit' i]"
+)
+DEFAULT_RESPONSE_SELECTOR = (
+    ".markdown-prose, .prose, div[class*='markdown'], [data-role='assistant'], [data-message-author-role='assistant']"
+)
+DEFAULT_STOP_SELECTOR = "button[aria-label*='Stop' i], button:has-text('Stop')"
+
+_PROVIDER_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,31}$")
+
+
+def validate_provider_id(provider_id: str) -> str:
+    """Validate and normalize a provider model ID."""
+    normalized = (provider_id or "").strip().lower()
+    if normalized == "auto":
+        raise ValueError("Provider ID 'auto' is reserved")
+    if not _PROVIDER_ID_RE.match(normalized):
+        raise ValueError(
+            "Provider ID must be 2-32 chars using lowercase letters, digits, '-' or '_' (e.g. 'poe', 'meta_ai')"
+        )
+    return normalized
 
 
 class Settings(BaseModel):
@@ -123,3 +149,77 @@ def load_providers_config(path: Path) -> ProvidersConfig:
         setup_defaults=list(raw.get("setup_defaults", [])),
         providers=hydrated_providers,
     )
+
+
+def save_providers_config(path: Path, cfg: ProvidersConfig) -> None:
+    """Atomically write `ProvidersConfig` back to `providers.json`."""
+    serialized_providers: dict[str, dict[str, Any]] = {}
+    for provider_id, provider in cfg.providers.items():
+        data = provider.model_dump(exclude={"id"})
+        serialized_providers[provider_id] = data
+
+    payload = {
+        "fallback_order": list(cfg.fallback_order),
+        "setup_defaults": list(cfg.setup_defaults),
+        "providers": serialized_providers,
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    tmp_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp_path, path)
+
+
+def add_or_update_provider(
+    path: Path,
+    provider: ProviderConfig,
+    *,
+    add_to_fallback: bool = True,
+    add_to_setup_defaults: bool = True,
+) -> ProvidersConfig:
+    """Persist a new or updated provider to `providers.json` and return refreshed config."""
+    pid = validate_provider_id(provider.id)
+    provider = provider.model_copy(update={"id": pid})
+    cfg = load_providers_config(path)
+    cfg.providers[pid] = provider
+
+    if add_to_fallback and pid not in cfg.fallback_order:
+        cfg.fallback_order.append(pid)
+    elif not add_to_fallback and pid in cfg.fallback_order:
+        cfg.fallback_order = [x for x in cfg.fallback_order if x != pid]
+
+    if add_to_setup_defaults and pid not in cfg.setup_defaults:
+        cfg.setup_defaults.append(pid)
+    elif not add_to_setup_defaults and pid in cfg.setup_defaults:
+        cfg.setup_defaults = [x for x in cfg.setup_defaults if x != pid]
+
+    save_providers_config(path, cfg)
+    return cfg
+
+
+def update_provider_fields(
+    path: Path,
+    provider_id: str,
+    updates: dict[str, Any],
+) -> ProvidersConfig:
+    """Patch fields of an existing provider in `providers.json`."""
+    pid = provider_id.strip().lower()
+    cfg = load_providers_config(path)
+    if pid not in cfg.providers:
+        raise KeyError(pid)
+    clean_updates = {k: v for k, v in updates.items() if v is not None and k != "id"}
+    cfg.providers[pid] = cfg.providers[pid].model_copy(update=clean_updates)
+    save_providers_config(path, cfg)
+    return cfg
+
+
+def delete_provider_from_config(path: Path, provider_id: str) -> ProvidersConfig:
+    """Remove a provider from `providers.json`, `fallback_order`, and `setup_defaults`."""
+    pid = provider_id.strip().lower()
+    cfg = load_providers_config(path)
+    if pid not in cfg.providers:
+        raise KeyError(pid)
+    cfg.providers.pop(pid, None)
+    cfg.fallback_order = [x for x in cfg.fallback_order if x != pid]
+    cfg.setup_defaults = [x for x in cfg.setup_defaults if x != pid]
+    save_providers_config(path, cfg)
+    return cfg
