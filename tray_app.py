@@ -61,11 +61,15 @@ def _setup_file_logging(log_level: str) -> Path:
     log_dir = BASE_DIR / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     log_file = log_dir / "bridge.log"
+    # Under pythonw.exe (no console), sys.stdout and sys.stderr are None, which can
+    # crash Playwright/Uvicorn/libraries writing to them. Redirect to the log file.
+    if sys.stdout is None:
+        sys.stdout = open(log_file, "a", encoding="utf-8", buffering=1)
+    if sys.stderr is None:
+        sys.stderr = open(log_file, "a", encoding="utf-8", buffering=1)
     handlers: list[logging.Handler] = [
         logging.FileHandler(log_file, encoding="utf-8"),
     ]
-    if sys.stdout is not None:
-        handlers.append(logging.StreamHandler(sys.stdout))
     logging.basicConfig(
         level=getattr(logging, log_level.upper(), logging.INFO),
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
