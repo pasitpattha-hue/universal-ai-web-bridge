@@ -4,7 +4,10 @@ browser_profile/
 # Environment variables
 .env
 
-# Python virtual environment & caches
+# Rust build artifacts
+target/
+
+# Python virtual environment & caches (configure_cherry.py uses stdlib only)
 .venv/
 venv/
 __pycache__/

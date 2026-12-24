@@ -2,11 +2,13 @@
 setlocal
 cd /d "%~dp0"
 
-if not exist ".venv\Scripts\python.exe" (
-    echo [ERROR] .venv not found. Please create it and install requirements.txt first.
+set "EXE=%~dp0target\release\universal-ai-web-bridge.exe"
+if not exist "%EXE%" (
+    echo [ERROR] Release binary not found: %EXE%
+    echo Run: cargo build --release
     pause
     exit /b 1
 )
 
-".venv\Scripts\python.exe" main.py --run %*
+"%EXE%" --run %*
 pause

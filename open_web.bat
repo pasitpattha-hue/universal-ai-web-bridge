@@ -2,11 +2,13 @@
 setlocal
 cd /d "%~dp0"
 
-if not exist ".venv\Scripts\pythonw.exe" (
-    echo [ERROR] .venv\Scripts\pythonw.exe not found.
+set "EXE=%~dp0target\release\universal-ai-web-bridge-tray.exe"
+if not exist "%EXE%" (
+    echo [ERROR] Release binary not found: %EXE%
+    echo Run: cargo build --release
     pause
     exit /b 1
 )
 
-start "" ".venv\Scripts\pythonw.exe" "tray_app.py" %*
+start "" "%EXE%" %*
 exit /b 0

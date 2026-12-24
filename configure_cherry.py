@@ -1,4 +1,6 @@
-"""One-command configurator to register Universal Free AI Web Bridge in Cherry Studio.
+"""Stdlib-only configurator to register Universal Free AI Web Bridge in Cherry Studio.
+
+Works with any Python 3.9+ installation (zero third-party packages required).
 
 Usage:
     python configure_cherry.py
@@ -17,8 +19,7 @@ import sys
 import time
 from pathlib import Path
 
-from config import ProvidersConfig, Settings, load_providers_config
-
+BASE_DIR = Path(__file__).resolve().parent
 PROVIDER_ID = "universal-ai-web-bridge"
 PROVIDER_NAME = "Universal Free AI Web Bridge"
 API_KEY_ID = "uawb-local-key"
@@ -32,13 +33,25 @@ GROUP_DISPLAY = {
 BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
 
+def _load_env_file(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    if not path.is_file():
+        return values
+    for line in path.read_text(encoding="utf-8").splitlines():
+        s = line.strip()
+        if not s or s.startswith("#") or "=" not in s:
+            continue
+        k, v = s.split("=", 1)
+        values[k.strip()] = v.strip().strip('"').strip("'")
+    return values
+
+
 def default_cherry_db() -> Path:
     appdata = os.getenv("APPDATA") or str(Path.home() / "AppData" / "Roaming")
     return Path(appdata) / "CherryStudio" / "Data" / "cherrystudio.sqlite"
 
 
 def _is_cherry_running() -> bool:
-    """Return True if a Cherry Studio desktop process appears to be running."""
     if sys.platform != "win32":
         return False
     try:
@@ -54,7 +67,6 @@ def _is_cherry_running() -> bool:
 
 
 def _order_key_for_index(idx: int) -> str:
-    """Generate monotonically ordered fractional-indexing keys compatible with Cherry Studio."""
     if idx < len(BASE62):
         return f"a{BASE62[idx]}"
     hi, lo = divmod(idx, len(BASE62))
@@ -65,7 +77,6 @@ def _next_provider_order_key(existing_keys: list[str]) -> str:
     if not existing_keys:
         return "a0"
     highest = max(existing_keys)
-    # Existing Cherry Studio keys look like 'b0B'; increment last char if possible.
     if highest and highest[-1] in BASE62:
         pos = BASE62.index(highest[-1])
         if pos + 1 < len(BASE62):
@@ -75,15 +86,23 @@ def _next_provider_order_key(existing_keys: list[str]) -> str:
 
 def configure_cherry_db(
     db_path: Path,
-    providers_cfg: ProvidersConfig,
+    providers_path: Path,
     *,
     base_url: str = "http://127.0.0.1:8000/v1",
     api_key: str = "local",
     backup: bool = True,
 ) -> dict[str, object]:
-    """Upsert Universal Free AI Web Bridge and its enabled models into Cherry Studio SQLite."""
     if not db_path.is_file():
         raise FileNotFoundError(f"Cherry Studio database not found: {db_path}")
+
+    raw = json.loads(providers_path.read_text(encoding="utf-8"))
+    raw_providers: dict[str, dict] = raw.get("providers", {})
+    fallback_order: list[str] = list(raw.get("fallback_order", []))
+
+    enabled: list[tuple[str, dict]] = [
+        (pid, p) for pid, p in raw_providers.items() if p.get("enabled", True)
+    ]
+    fallback_ids = [pid for pid in fallback_order if pid in raw_providers and raw_providers[pid].get("enabled", True)]
 
     backup_path: Path | None = None
     if backup:
@@ -102,75 +121,45 @@ def configure_cherry_db(
         ensure_ascii=False,
     )
     api_keys_json = json.dumps(
-        [
-            {
-                "id": API_KEY_ID,
-                "key": api_key or "local",
-                "label": "Local Bridge",
-                "isEnabled": True,
-            }
-        ],
+        [{"id": API_KEY_ID, "key": api_key or "local", "label": "Local Bridge", "isEnabled": True}],
         ensure_ascii=False,
     )
 
-    enabled = providers_cfg.get_enabled_providers()
     models_to_upsert: list[tuple[str, str, str, str]] = [
         (
             "auto",
             f"Auto Fallback ({len(enabled)} Free AI)",
             "Auto",
-            f"Auto fallback: {' -> '.join(p.id for p in providers_cfg.get_fallback_providers())}",
+            f"Auto fallback: {' -> '.join(fallback_ids)}",
         )
     ]
-    for p in enabled:
-        models_to_upsert.append(
-            (
-                p.id,
-                p.display_name,
-                GROUP_DISPLAY.get(p.group, p.group or "Other"),
-                f"{p.display_name} ({p.url})",
-            )
-        )
+    for pid, p in enabled:
+        display = p.get("display_name", pid)
+        group = GROUP_DISPLAY.get(p.get("group", "other"), p.get("group", "Other"))
+        models_to_upsert.append((pid, display, group, f"{display} ({p.get('url', '')})"))
 
     con = sqlite3.connect(str(db_path))
     try:
         con.execute("PRAGMA foreign_keys = ON")
         with con:
             existing = con.execute(
-                "SELECT order_key, created_at FROM user_provider WHERE provider_id = ?",
+                "SELECT order_key FROM user_provider WHERE provider_id = ?",
                 (PROVIDER_ID,),
             ).fetchone()
             if existing:
-                order_key, created_at = existing[0], existing[1]
+                order_key = existing[0]
                 con.execute(
                     """
                     UPDATE user_provider
-                    SET preset_provider_id = NULL,
-                        name = ?,
-                        endpoint_configs = ?,
-                        default_chat_endpoint = ?,
-                        api_keys = ?,
-                        is_enabled = 1,
-                        updated_at = ?
+                    SET preset_provider_id = NULL, name = ?, endpoint_configs = ?,
+                        default_chat_endpoint = ?, api_keys = ?, is_enabled = 1, updated_at = ?
                     WHERE provider_id = ?
                     """,
-                    (
-                        PROVIDER_NAME,
-                        endpoint_configs,
-                        "openai-chat-completions",
-                        api_keys_json,
-                        now_ms,
-                        PROVIDER_ID,
-                    ),
+                    (PROVIDER_NAME, endpoint_configs, "openai-chat-completions", api_keys_json, now_ms, PROVIDER_ID),
                 )
             else:
-                all_keys = [
-                    r[0]
-                    for r in con.execute("SELECT order_key FROM user_provider").fetchall()
-                    if r[0]
-                ]
+                all_keys = [r[0] for r in con.execute("SELECT order_key FROM user_provider").fetchall() if r[0]]
                 order_key = _next_provider_order_key(all_keys)
-                created_at = now_ms
                 con.execute(
                     """
                     INSERT INTO user_provider (
@@ -180,16 +169,7 @@ def configure_cherry_db(
                         order_key, created_at, updated_at
                     ) VALUES (?, NULL, ?, NULL, ?, ?, ?, NULL, NULL, 1, ?, ?, ?)
                     """,
-                    (
-                        PROVIDER_ID,
-                        PROVIDER_NAME,
-                        endpoint_configs,
-                        "openai-chat-completions",
-                        api_keys_json,
-                        order_key,
-                        created_at,
-                        now_ms,
-                    ),
+                    (PROVIDER_ID, PROVIDER_NAME, endpoint_configs, "openai-chat-completions", api_keys_json, order_key, now_ms, now_ms),
                 )
 
             keep_ids: set[str] = set()
@@ -197,29 +177,16 @@ def configure_cherry_db(
                 row_id = f"{PROVIDER_ID}::{model_id}"
                 keep_ids.add(row_id)
                 model_order = _order_key_for_index(idx)
-                exists_model = con.execute(
-                    "SELECT created_at FROM user_model WHERE id = ?",
-                    (row_id,),
-                ).fetchone()
+                exists_model = con.execute("SELECT 1 FROM user_model WHERE id = ?", (row_id,)).fetchone()
                 if exists_model:
                     con.execute(
                         """
                         UPDATE user_model
-                        SET model_id = ?,
-                            preset_model_id = NULL,
-                            name = ?,
-                            description = ?,
-                            `group` = ?,
-                            capabilities = '[]',
-                            input_modalities = '["text"]',
-                            output_modalities = '["text"]',
-                            endpoint_types = NULL,
-                            supports_streaming = 1,
-                            is_enabled = 1,
-                            is_hidden = 0,
-                            is_deprecated = 0,
-                            order_key = ?,
-                            updated_at = ?
+                        SET model_id = ?, preset_model_id = NULL, name = ?, description = ?,
+                            `group` = ?, capabilities = '[]', input_modalities = '["text"]',
+                            output_modalities = '["text"]', endpoint_types = NULL,
+                            supports_streaming = 1, is_enabled = 1, is_hidden = 0,
+                            is_deprecated = 0, order_key = ?, updated_at = ?
                         WHERE id = ?
                         """,
                         (model_id, display_name, description, group_name, model_order, now_ms, row_id),
@@ -235,30 +202,12 @@ def configure_cherry_db(
                             order_key, created_at, updated_at
                         ) VALUES (?, ?, ?, NULL, ?, ?, ?, '[]', '["text"]', '["text"]', NULL, 1, 1, 0, 0, ?, ?, ?)
                         """,
-                        (
-                            row_id,
-                            PROVIDER_ID,
-                            model_id,
-                            display_name,
-                            description,
-                            group_name,
-                            model_order,
-                            now_ms,
-                            now_ms,
-                        ),
+                        (row_id, PROVIDER_ID, model_id, display_name, description, group_name, model_order, now_ms, now_ms),
                     )
 
-            # Disable any previously synced models that are no longer enabled in providers.json
-            existing_rows = con.execute(
-                "SELECT id FROM user_model WHERE provider_id = ?",
-                (PROVIDER_ID,),
-            ).fetchall()
-            for (old_id,) in existing_rows:
+            for (old_id,) in con.execute("SELECT id FROM user_model WHERE provider_id = ?", (PROVIDER_ID,)).fetchall():
                 if old_id not in keep_ids:
-                    con.execute(
-                        "UPDATE user_model SET is_enabled = 0, updated_at = ? WHERE id = ?",
-                        (now_ms, old_id),
-                    )
+                    con.execute("UPDATE user_model SET is_enabled = 0, updated_at = ? WHERE id = ?", (now_ms, old_id))
 
         integrity = con.execute("PRAGMA integrity_check").fetchone()[0]
     finally:
@@ -279,30 +228,28 @@ def configure_cherry_db(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Configure Cherry Studio to use Universal Free AI Web Bridge"
-    )
+    parser = argparse.ArgumentParser(description="Configure Cherry Studio to use Universal Free AI Web Bridge")
     parser.add_argument("--db", type=Path, default=default_cherry_db(), help="Path to cherrystudio.sqlite")
-    parser.add_argument("--base-url", default=None, help="Override bridge base URL (default: http://HOST:PORT/v1)")
-    parser.add_argument("--api-key", default=None, help="Override API key (default from .env or 'local')")
+    parser.add_argument("--base-url", default=None, help="Override bridge base URL")
+    parser.add_argument("--api-key", default=None, help="Override API key")
     parser.add_argument("--no-backup", action="store_true", help="Skip SQLite backup creation")
     args = parser.parse_args(argv)
 
     if _is_cherry_running():
-        print(
-            "[ERROR] Cherry Studio is currently running. Please close it completely before running this script.",
-            file=sys.stderr,
-        )
+        print("[ERROR] Cherry Studio is currently running. Please close it completely before running this script.", file=sys.stderr)
         return 1
 
-    settings = Settings()
-    providers_cfg = load_providers_config(settings.providers_path)
-    base_url = args.base_url or f"http://{settings.host}:{settings.port}/v1"
-    api_key = args.api_key or settings.api_key or "local"
+    env_vals = _load_env_file(BASE_DIR / ".env")
+    host = env_vals.get("HOST") or "127.0.0.1"
+    port = env_vals.get("PORT") or "8000"
+    providers_file = Path(env_vals.get("PROVIDERS_FILE") or "providers.json")
+    providers_path = providers_file if providers_file.is_absolute() else (BASE_DIR / providers_file)
+    base_url = args.base_url or f"http://{host}:{port}/v1"
+    api_key = args.api_key or env_vals.get("API_KEY") or "local"
 
     result = configure_cherry_db(
         args.db,
-        providers_cfg,
+        providers_path,
         base_url=base_url,
         api_key=api_key,
         backup=not args.no_backup,
@@ -312,7 +259,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  Backup     : {result['backup_path']}")
     print(f"  Provider   : {PROVIDER_NAME} ({result['provider_id']})")
     print(f"  Base URL   : {result['base_url']}")
-    print(f"  Models     : {result['model_count']} enabled (auto + 16 providers)")
+    print(f"  Models     : {result['model_count']} enabled")
     print(f"  Integrity  : {result['integrity']}")
     return 0
 

@@ -1,8 +1,4 @@
-"""Zero-dependency built-in Web Chat & Dashboard UI for Universal Free AI Web Bridge."""
-
-from __future__ import annotations
-
-DASHBOARD_HTML = """<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="th">
 <head>
 <meta charset="utf-8" />
@@ -535,6 +531,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     </div>
     <div class="top-actions">
       <button id="openAddTopBtn" class="btn primary" type="button">+ เพิ่มเว็บ AI ใหม่</button>
+      <button id="checkLoginsBtn" class="btn" type="button">🔍 ตรวจ Login ทุกเว็บ</button>
       <span id="statusPill" class="status-pill"><span class="dot"></span>กำลังตรวจสอบ...</span>
       <button id="refreshBtn" class="btn" type="button">รีเฟรชสถานะ</button>
       <a class="link-btn" href="/docs" target="_blank" rel="noopener">Swagger /docs</a>
@@ -598,35 +595,35 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       </h2>
       <div id="addNotice" class="notice" style="display:none;"></div>
       <form id="addProviderForm">
-        <div class="form-grid">
-          <div class="form-row">
-            <label for="pId">Model ID (อังกฤษพิมพ์เล็ก ไม่มีเว้นวรรค)*</label>
-            <input id="pId" required placeholder="เช่น poe, coze, metaai" pattern="[a-zA-Z0-9][a-zA-Z0-9_-]{1,31}" />
-          </div>
-          <div class="form-row">
-            <label for="pGroup">กลุ่ม</label>
-            <select id="pGroup">
-              <option value="thai_multi">ไทย / Multi-Model</option>
-              <option value="chinese">จีน (Chinese AI)</option>
-              <option value="global">สากล (Global AI)</option>
-              <option value="other" selected>อื่นๆ</option>
-            </select>
-          </div>
-        </div>
         <div class="form-row">
-          <label for="pName">ชื่อเว็บแสดงผล*</label>
+          <label for="pName">ชื่อเว็บ* (เช่น Poe AI, Meta AI, Coze)</label>
           <input id="pName" required placeholder="เช่น Poe AI" />
         </div>
         <div class="form-row">
-          <label for="pUrl">URL หน้าแชท*</label>
+          <label for="pUrl">ลิ้งค์ URL หน้าแชท*</label>
           <input id="pUrl" type="url" required placeholder="https://poe.com/" />
         </div>
-        <label class="check-row"><input id="pLogin" type="checkbox" checked /> เว็บนี้ต้องล็อกอิน (requires_login)</label>
-        <label class="check-row"><input id="pFallback" type="checkbox" checked /> เพิ่มเข้า Auto-Fallback อัตโนมัติ</label>
-        <label class="check-row"><input id="pSetupDef" type="checkbox" checked /> เปิดอัตโนมัติตอนรัน Setup ล็อกอิน (start_setup.bat)</label>
 
         <details class="adv">
-          <summary>ตั้งค่า CSS Selectors ขั้นสูง (ไม่บังคับ — เว้นว่างใช้ค่าอัตโนมัติได้)</summary>
+          <summary>ตั้งค่าเพิ่มเติม (ไม่บังคับ — ระบบสร้าง ID และ Selectors ให้อัตโนมัติ)</summary>
+          <div class="form-grid">
+            <div class="form-row">
+              <label for="pId">Model ID (เว้นว่าง = สร้างจากชื่อ/URL)</label>
+              <input id="pId" placeholder="อัตโนมัติ" pattern="[a-zA-Z0-9][a-zA-Z0-9_-]{1,31}" />
+            </div>
+            <div class="form-row">
+              <label for="pGroup">กลุ่ม</label>
+              <select id="pGroup">
+                <option value="thai_multi">ไทย / Multi-Model</option>
+                <option value="chinese">จีน (Chinese AI)</option>
+                <option value="global">สากล (Global AI)</option>
+                <option value="other" selected>อื่นๆ</option>
+              </select>
+            </div>
+          </div>
+          <label class="check-row"><input id="pLogin" type="checkbox" checked /> เว็บนี้ต้องล็อกอิน (requires_login)</label>
+          <label class="check-row"><input id="pFallback" type="checkbox" checked /> เพิ่มเข้า Auto-Fallback อัตโนมัติ</label>
+          <label class="check-row"><input id="pSetupDef" type="checkbox" checked /> เปิดอัตโนมัติตอนรัน Setup ล็อกอิน</label>
           <div class="form-row">
             <label for="pInputSel">Input Selector</label>
             <input id="pInputSel" placeholder="เว้นว่าง = ตรวจจับ textarea / contenteditable อัตโนมัติ" />
@@ -949,8 +946,36 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   function openAddModal() {
     addNotice.style.display = 'none';
     addModal.classList.add('open');
-    document.getElementById('pId').focus();
+    document.getElementById('pName').focus();
   }
+
+  document.getElementById('checkLoginsBtn').addEventListener('click', async () => {
+    const btn = document.getElementById('checkLoginsBtn');
+    btn.disabled = true;
+    const prevText = btn.textContent;
+    btn.textContent = '⏳ กำลังตรวจ Login...';
+    try {
+      const res = await fetch('/v1/auth/check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ auto_popup: true }),
+      });
+      const data = await res.json();
+      const ok = (data.ok || []).length;
+      const bad = data.needs_login || [];
+      if (bad.length > 0) {
+        appendMessage('error', `ตรวจแล้ว ${data.checked} เว็บ · ปกติ ${ok} · Login หลุด ${bad.length} (${bad.join(', ')}) — เปิด Chrome ให้ล็อกอินใหม่แล้วครับ`);
+      } else {
+        appendMessage('assistant', `ตรวจครบ ${data.checked} เว็บ — Login ปกติทั้งหมด (${(data.ok || []).join(', ')})`);
+      }
+      refreshStatusAndModels();
+    } catch (err) {
+      appendMessage('error', `ตรวจ Login ไม่สำเร็จ: ${err.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = prevText;
+    }
+  });
   function closeAddModal() { addModal.classList.remove('open'); }
   function closeManageModal() { manageModal.classList.remove('open'); }
 
@@ -967,8 +992,9 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     const saveBtn = document.getElementById('saveAddBtn');
     saveBtn.disabled = true;
     addNotice.style.display = 'none';
+    const rawId = document.getElementById('pId').value.trim().toLowerCase();
     const payload = {
-      id: document.getElementById('pId').value.trim().toLowerCase(),
+      id: rawId || undefined,
       display_name: document.getElementById('pName').value.trim(),
       url: document.getElementById('pUrl').value.trim(),
       group: document.getElementById('pGroup').value,
@@ -1086,4 +1112,3 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 </script>
 </body>
 </html>
-"""
