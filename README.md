@@ -276,6 +276,13 @@ curl http://127.0.0.1:8000/v1/chat/completions \
 | **API Key** | `local` *(หรือค่า `API_KEY` ที่คุณตั้งใน `.env`)* |
 | **Model Name** | `auto` *(หรือ `aipass`, `deepseek`, `qwen`, `kimi`, `gemini`, `duckai`, ...)* |
 
+### 🍒 ติดตั้งเข้า Cherry Studio ในคำสั่งเดียว
+ปิด Cherry Studio ก่อน แล้วรัน:
+```powershell
+.\.venv\Scripts\python.exe configure_cherry.py
+```
+สคริปต์จะสำรองฐานข้อมูล (`cherrystudio.sqlite.pre-bridge.bak`) แล้วเพิ่ม Provider **Universal Free AI Web Bridge** พร้อมโมเดลครบทั้ง 17 รายการ (`auto` + 16 แพลตฟอร์ม) ให้อัตโนมัติ (รันซ้ำได้ทุกครั้งที่เพิ่มเว็บใหม่ใน `providers.json`)
+
 ---
 
 ## ⚙️ การตั้งค่า `.env`

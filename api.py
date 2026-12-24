@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -62,6 +63,12 @@ def create_app(
         version="1.0.0",
         description="Local OpenAI-compatible bridge across free web AI chat platforms.",
         lifespan=lifespan,
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_methods=["*"],
+        allow_headers=["*"],
     )
     app.state.settings = cfg
     app.state.providers_config = providers_cfg
@@ -120,6 +127,8 @@ def create_app(
         }
 
     @app.get("/v1/models", dependencies=[Depends(verify_auth)])
+    @app.get("/models", dependencies=[Depends(verify_auth)], include_in_schema=False)
+    @app.get("/v1/v1/models", dependencies=[Depends(verify_auth)], include_in_schema=False)
     async def list_models() -> dict[str, Any]:
         created = int(time.time())
         enabled = providers_cfg.get_enabled_providers()
@@ -149,6 +158,8 @@ def create_app(
         return {"object": "list", "data": models}
 
     @app.post("/v1/chat/completions", dependencies=[Depends(verify_auth)])
+    @app.post("/chat/completions", dependencies=[Depends(verify_auth)], include_in_schema=False)
+    @app.post("/v1/v1/chat/completions", dependencies=[Depends(verify_auth)], include_in_schema=False)
     async def chat_completions(payload: ChatCompletionRequest) -> Any:
         messages = [m.model_dump() for m in payload.messages]
         result = await service.chat_completion(model=payload.model, messages=messages)

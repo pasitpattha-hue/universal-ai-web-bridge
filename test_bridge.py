@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -33,6 +34,7 @@ from api import create_app
 from bridge_service import BridgeService
 from browser_manager import BrowserManager, TabState
 from config import ProviderConfig, ProvidersConfig, Settings, load_providers_config
+from configure_cherry import PROVIDER_ID as CHERRY_PROVIDER_ID, configure_cherry_db
 from main import _build_setup_chrome_cmd
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -195,6 +197,111 @@ def test_root_web_ui_returns_html() -> None:
         assert resp.status_code == 200
         assert "text/html" in resp.headers["content-type"]
         assert "Universal Free AI Web Bridge" in resp.text
+
+
+def test_desktop_client_route_aliases_and_cors() -> None:
+    settings = _make_settings()
+    providers_cfg = load_providers_config(PROVIDERS_PATH)
+    fake_browser = _make_fake_browser()
+
+    class FakeAdapter:
+        async def send_message(self, page, messages, *, submodel=None, timeout_sec=120):
+            return "alias-ok"
+
+    app = create_app(
+        settings=settings,
+        providers_config=providers_cfg,
+        browser_manager=fake_browser,
+    )
+    with patch("bridge_service.get_adapter", return_value=FakeAdapter()):
+        with TestClient(app) as client:
+            for path in ("/models", "/v1/v1/models"):
+                r = client.get(path, headers={"Origin": "app://cherry-studio"})
+                assert r.status_code == 200
+                assert r.headers.get("access-control-allow-origin") == "*"
+                assert len(r.json()["data"]) == 17
+
+            for path in ("/chat/completions", "/v1/v1/chat/completions"):
+                r = client.post(
+                    path,
+                    json={"model": "duckai", "messages": [{"role": "user", "content": "hi"}]},
+                )
+                assert r.status_code == 200
+                assert r.json()["choices"][0]["message"]["content"] == "alias-ok"
+
+
+def test_configure_cherry_db_is_idempotent_with_backup(tmp_path: Path) -> None:
+    db_path = tmp_path / "cherrystudio.sqlite"
+    con = sqlite3.connect(str(db_path))
+    con.executescript(
+        """
+        CREATE TABLE user_provider (
+            provider_id text PRIMARY KEY NOT NULL,
+            preset_provider_id text,
+            name text NOT NULL,
+            logo_key text,
+            endpoint_configs text,
+            default_chat_endpoint text,
+            api_keys text DEFAULT '[]',
+            auth_config text,
+            provider_settings text,
+            is_enabled integer DEFAULT false NOT NULL,
+            order_key text NOT NULL,
+            created_at integer NOT NULL,
+            updated_at integer NOT NULL
+        );
+        CREATE TABLE user_model (
+            id text PRIMARY KEY NOT NULL,
+            provider_id text NOT NULL,
+            model_id text NOT NULL,
+            preset_model_id text,
+            name text,
+            description text,
+            `group` text,
+            capabilities text,
+            input_modalities text,
+            output_modalities text,
+            endpoint_types text,
+            context_window integer,
+            max_input_tokens integer,
+            max_output_tokens integer,
+            supports_streaming integer,
+            reasoning text,
+            parameters text,
+            pricing text,
+            is_enabled integer DEFAULT true NOT NULL,
+            is_hidden integer DEFAULT false NOT NULL,
+            is_deprecated integer DEFAULT false NOT NULL,
+            order_key text NOT NULL,
+            notes text,
+            created_at integer NOT NULL,
+            updated_at integer NOT NULL,
+            FOREIGN KEY (provider_id) REFERENCES user_provider(provider_id) ON DELETE cascade,
+            CONSTRAINT user_model_custom_config_check CHECK(
+                preset_model_id IS NOT NULL OR (name IS NOT NULL AND capabilities IS NOT NULL AND supports_streaming IS NOT NULL)
+            )
+        );
+        INSERT INTO user_provider (provider_id, name, order_key, created_at, updated_at)
+        VALUES ('ollama', 'Ollama', 'b0B', 1000, 1000);
+        """
+    )
+    con.commit()
+    con.close()
+
+    providers_cfg = load_providers_config(PROVIDERS_PATH)
+    res1 = configure_cherry_db(db_path, providers_cfg, base_url="http://127.0.0.1:8000/v1")
+    res2 = configure_cherry_db(db_path, providers_cfg, base_url="http://127.0.0.1:8000/v1")
+    assert res1["integrity"] == "ok"
+    assert res1["model_count"] == 17
+    assert res2["order_key"] == "b0C"
+    assert (tmp_path / "cherrystudio.sqlite.pre-bridge.bak").is_file()
+
+    con = sqlite3.connect(str(db_path))
+    p_count = con.execute("SELECT COUNT(*) FROM user_provider WHERE provider_id = ?", (CHERRY_PROVIDER_ID,)).fetchone()[0]
+    m_count = con.execute("SELECT COUNT(*) FROM user_model WHERE provider_id = ? AND is_enabled = 1", (CHERRY_PROVIDER_ID,)).fetchone()[0]
+    con.close()
+    assert p_count == 1
+    assert m_count == 17
 
 
 def test_models_and_health_endpoints() -> None:
