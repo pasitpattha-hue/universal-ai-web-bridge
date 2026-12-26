@@ -263,12 +263,30 @@ impl BridgeService {
     }
 
     /// Check login session health for enabled login-required (or specified) providers.
-    /// Automatically pops up regular Chrome for any expired/challenged sites when `auto_popup` is true.
+    /// Automatically pops up regular Chrome only for actually logged-out sites (`needs_login`)
+    /// when `auto_popup` is true (never auto-popping for headless Cloudflare challenges so working
+    /// sites stay online).
     pub async fn check_logins(
         self: &Arc<Self>,
         provider_ids: Option<Vec<String>>,
         auto_popup: bool,
     ) -> Value {
+        {
+            let rt = self.runtime.lock().await;
+            if rt.relogin_in_progress.is_some() || !self.executor.is_browser_running() {
+                return json!({
+                    "status": "busy",
+                    "relogin_in_progress": rt.relogin_in_progress.clone(),
+                    "checked": 0,
+                    "ok": [],
+                    "needs_login": [],
+                    "challenge": [],
+                    "relogin_triggered": [],
+                    "results": [],
+                });
+            }
+        }
+
         let targets: Vec<ProviderConfig> = {
             let pcfg = self.providers.read().await;
             match provider_ids {
@@ -293,7 +311,8 @@ impl BridgeService {
 
         let mut results = Vec::new();
         let mut ok_list = Vec::new();
-        let mut bad_list = Vec::new();
+        let mut needs_login_list = Vec::new();
+        let mut challenge_list = Vec::new();
 
         for cfg in &targets {
             let st = self.executor.check_login(cfg).await;
@@ -304,18 +323,18 @@ impl BridgeService {
                 if rt.needs_login.is_empty() {
                     rt.last_error = None;
                 }
-            } else if st.status == "needs_login" || st.status == "challenge" {
-                bad_list.push(cfg.id.clone());
-                let err = if st.status == "challenge" {
-                    ProviderError::ChallengeRequired {
-                        provider: cfg.id.clone(),
-                        message: st.detail.clone(),
-                    }
-                } else {
-                    ProviderError::SessionExpired {
-                        provider: cfg.id.clone(),
-                        message: st.detail.clone(),
-                    }
+            } else if st.status == "needs_login" {
+                needs_login_list.push(cfg.id.clone());
+                let err = ProviderError::SessionExpired {
+                    provider: cfg.id.clone(),
+                    message: st.detail.clone(),
+                };
+                self.record_login_needed(cfg, &err).await;
+            } else if st.status == "challenge" {
+                challenge_list.push(cfg.id.clone());
+                let err = ProviderError::ChallengeRequired {
+                    provider: cfg.id.clone(),
+                    message: st.detail.clone(),
                 };
                 self.record_login_needed(cfg, &err).await;
             }
@@ -328,16 +347,19 @@ impl BridgeService {
             rt.active_providers.remove("login-check");
         }
 
-        let relogin_triggered = if auto_popup && !bad_list.is_empty() {
-            self.schedule_relogin(None, false).await
+        let relogin_triggered = if auto_popup && !needs_login_list.is_empty() {
+            self.schedule_relogin_ids(needs_login_list.clone(), false)
+                .await
         } else {
             Vec::new()
         };
 
         json!({
+            "status": "ok",
             "checked": results.len(),
             "ok": ok_list,
-            "needs_login": bad_list,
+            "needs_login": needs_login_list,
+            "challenge": challenge_list,
             "relogin_triggered": relogin_triggered,
             "results": results,
         })
@@ -412,7 +434,23 @@ impl BridgeService {
         if targets.is_empty() {
             return Vec::new();
         }
-        let key = provider_id.clone().unwrap_or_else(|| "all".to_string());
+        let target_ids: Vec<String> = targets.iter().map(|t| t.id.clone()).collect();
+        self.schedule_relogin_ids(target_ids, is_auto).await
+    }
+
+    pub async fn schedule_relogin_ids(
+        self: &Arc<Self>,
+        provider_ids: Vec<String>,
+        is_auto: bool,
+    ) -> Vec<String> {
+        if provider_ids.is_empty() {
+            return Vec::new();
+        }
+        let key = if provider_ids.len() == 1 {
+            provider_ids[0].clone()
+        } else {
+            "all".to_string()
+        };
         if is_auto {
             let mut rt = self.runtime.lock().await;
             if rt.relogin_in_progress.is_some() {
@@ -426,23 +464,43 @@ impl BridgeService {
             rt.last_auto_popup.insert(key, Instant::now());
         }
 
-        let target_ids: Vec<String> = targets.iter().map(|t| t.id.clone()).collect();
+        let ret_ids = provider_ids.clone();
         let svc = Arc::clone(self);
         tokio::spawn(async move {
-            let _ = svc.trigger_relogin(provider_id.as_deref()).await;
+            let _ = svc.trigger_relogin_ids(&provider_ids).await;
         });
-        target_ids
+        ret_ids
     }
 
     pub async fn trigger_relogin(&self, provider_id: Option<&str>) -> Value {
         let targets = self.resolve_relogin_targets(provider_id).await;
+        self.trigger_relogin_targets(targets, provider_id.unwrap_or("all"))
+            .await
+    }
+
+    pub async fn trigger_relogin_ids(&self, provider_ids: &[String]) -> Value {
+        let targets: Vec<ProviderConfig> = {
+            let pcfg = self.providers.read().await;
+            provider_ids
+                .iter()
+                .filter_map(|id| pcfg.get_provider(id).cloned())
+                .collect()
+        };
+        self.trigger_relogin_targets(targets, "all").await
+    }
+
+    async fn trigger_relogin_targets(
+        &self,
+        targets: Vec<ProviderConfig>,
+        fallback_label: &str,
+    ) -> Value {
         if targets.is_empty() {
             return json!({ "status": "no_targets", "providers": [] });
         }
         let Some(chrome_exe) = find_system_chrome() else {
             let msg = "Google Chrome not found on this machine".to_string();
             self.runtime.lock().await.last_error = Some(ErrorEntry {
-                provider: provider_id.unwrap_or("all").to_string(),
+                provider: fallback_label.to_string(),
                 code: "chrome_not_found".to_string(),
                 message: msg.clone(),
                 at: now_unix(),
@@ -455,6 +513,16 @@ impl BridgeService {
         let urls: Vec<String> = targets.iter().map(|t| t.url.clone()).collect();
         let label = ids.join(", ");
         self.runtime.lock().await.relogin_in_progress = Some(label.clone());
+
+        // Wait briefly for in-flight requests to finish before stopping CDP browser
+        let drain_deadline = Instant::now() + std::time::Duration::from_secs(15);
+        while Instant::now() < drain_deadline {
+            if self.runtime.lock().await.active_requests == 0 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+
         info!("[relogin] Opening regular Chrome for: {label}");
 
         self.executor.stop_browser().await;
@@ -533,6 +601,14 @@ impl BridgeService {
         submodel: Option<String>,
         messages: &[ChatMessage],
     ) -> Result<BridgeResult, ProviderError> {
+        if let Some(label) = self.runtime.lock().await.relogin_in_progress.clone() {
+            return Err(ProviderError::Browser {
+                provider: provider_id.to_string(),
+                message: format!(
+                    "Re-login Chrome window is open ({label}) — close that Chrome window to resume the Bridge"
+                ),
+            });
+        }
         if provider_id != "auto" {
             let cfg = {
                 let pcfg = self.providers.read().await;
@@ -786,4 +862,126 @@ pub fn format_openai_sse_events(result: &BridgeResult, requested_model: &str) ->
         format!("data: {end}\n\n"),
         "data: [DONE]\n\n".to_string(),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    struct DummyExec;
+
+    impl ProviderExecutor for DummyExec {
+        fn execute<'a>(
+            &'a self,
+            _cfg: &'a ProviderConfig,
+            _messages: &'a [ChatMessage],
+            _submodel: Option<&'a str>,
+            _timeout_secs: u64,
+        ) -> BoxFuture<'a, Result<String, ProviderError>> {
+            Box::pin(async { Ok("ok".to_string()) })
+        }
+
+        fn close_tab<'a>(&'a self, _provider_id: &'a str) -> BoxFuture<'a, ()> {
+            Box::pin(async {})
+        }
+
+        fn check_login<'a>(&'a self, cfg: &'a ProviderConfig) -> BoxFuture<'a, LoginCheckStatus> {
+            let pid = cfg.id.clone();
+            let name = cfg.display_name.clone();
+            let url = cfg.url.clone();
+            Box::pin(async move {
+                LoginCheckStatus {
+                    provider: pid,
+                    display_name: name,
+                    url,
+                    status: "ok".to_string(),
+                    detail: "ready".to_string(),
+                }
+            })
+        }
+
+        fn is_browser_running(&self) -> bool {
+            false
+        }
+
+        fn browser_status<'a>(&'a self) -> BoxFuture<'a, BrowserStatus> {
+            Box::pin(async {
+                BrowserStatus {
+                    running: false,
+                    mode: "headless".to_string(),
+                    profile_dir: "test".to_string(),
+                    idle_timeout_seconds: 600,
+                    open_tab_count: 0,
+                    open_tabs: HashMap::new(),
+                }
+            })
+        }
+
+        fn stop_browser<'a>(&'a self) -> BoxFuture<'a, ()> {
+            Box::pin(async {})
+        }
+
+        fn start_browser<'a>(&'a self) -> BoxFuture<'a, Result<(), String>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn test_route_chat_reports_relogin_in_progress() {
+        let settings = Settings {
+            host: "127.0.0.1".to_string(),
+            port: 8000,
+            browser_mode: "headless".to_string(),
+            browser_profile_dir: "./browser_profile".to_string(),
+            browser_channel: "chrome".to_string(),
+            auto_popup_login: false,
+            idle_timeout_seconds: 600,
+            idle_check_interval_seconds: 30,
+            response_timeout_seconds: 30,
+            providers_file: "providers.json".to_string(),
+            api_key: String::new(),
+            log_level: "WARN".to_string(),
+            base_dir: PathBuf::from("."),
+        };
+        let mut pcfg = ProvidersConfig::default();
+        pcfg.providers.insert(
+            "qwen".to_string(),
+            ProviderConfig {
+                id: "qwen".to_string(),
+                display_name: "Qwen".to_string(),
+                group: "chinese".to_string(),
+                url: "https://chat.qwen.ai/".to_string(),
+                enabled: true,
+                requires_login: true,
+                adapter: "base".to_string(),
+                input_selector: "textarea".to_string(),
+                submit_selector: String::new(),
+                response_selector: ".resp".to_string(),
+                stop_button_selector: String::new(),
+                new_chat_selector: String::new(),
+                submit_key: "Enter".to_string(),
+                response_timeout_sec: None,
+                stable_ms: 500,
+                login_indicators: vec![],
+                rate_limit_keywords: vec![],
+                extra: Default::default(),
+            },
+        );
+        let svc = BridgeService::new(settings, pcfg, Arc::new(DummyExec));
+        svc.runtime.lock().await.relogin_in_progress = Some("chatgpt, claude".to_string());
+
+        let msgs = vec![ChatMessage {
+            role: "user".to_string(),
+            content: json!("hi"),
+        }];
+        let err = svc.chat_completion("qwen", &msgs).await.unwrap_err();
+        assert!(err
+            .message()
+            .contains("Re-login Chrome window is open (chatgpt, claude)"));
+
+        let chk = svc.check_logins(None, false).await;
+        assert_eq!(chk["status"], "busy");
+        assert_eq!(chk["relogin_in_progress"], "chatgpt, claude");
+    }
 }

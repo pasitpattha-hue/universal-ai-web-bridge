@@ -304,7 +304,7 @@ pub fn run_tray_app(settings: Settings, minimized: bool) -> anyhow::Result<()> {
     let base_url_clone = base_url.clone();
 
     event_loop.run(move |event, _, control_flow| {
-        *control_flow = ControlFlow::Poll;
+        *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(50));
 
         if let Ok(menu_event) = MenuEvent::receiver().try_recv() {
             if menu_event.id == open_id {

@@ -28,6 +28,68 @@ const CHALLENGE_TEXT_MARKERS: &[&str] = &[
     "enable javascript and cookies to continue",
 ];
 
+const FALLBACK_RESPONSE_SELECTOR: &str = "section[data-test-id='model-response'], [data-model-response-turn-id], .qwen-chat-message-assistant .qwen-markdown, .qwen-chat-message-assistant, [data-message-author-role='assistant'], [data-role='assistant'], [data-testid*='assistant'], [class*='assistant'] [class*='markdown'], [class*='assistant'] .prose, model-response, .markdown-prose, .markdown-body, div[class*='markdown'], article .prose";
+
+struct EffectiveSelectors {
+    input: String,
+    submit: String,
+    response: String,
+    stop: String,
+}
+
+fn prepend_selector(extra: &str, base: &str) -> String {
+    let e = extra.trim();
+    let b = base.trim();
+    if e.is_empty() {
+        b.to_string()
+    } else if b.is_empty() {
+        e.to_string()
+    } else {
+        format!("{e}, {b}")
+    }
+}
+
+/// Augment config selectors with up-to-date DOM selectors for well-known platforms
+/// without mutating the user's `providers.json`.
+fn effective_selectors(cfg: &ProviderConfig) -> EffectiveSelectors {
+    let url_lower = cfg.url.to_lowercase();
+    let id = cfg.id.as_str();
+    let mut input = cfg.input_selector.clone();
+    let mut submit = cfg.submit_selector.clone();
+    let mut response = cfg.response_selector.clone();
+    let stop = cfg.stop_button_selector.clone();
+
+    if id == "gemini" || url_lower.contains("gemini.google.com") {
+        response = prepend_selector(
+            "section[data-test-id='model-response'], [data-model-response-turn-id], section[aria-label='Gemini']",
+            &response,
+        );
+        submit = prepend_selector("button[aria-label*='Send' i], button.send-button", &submit);
+    } else if id == "qwen" || url_lower.contains("chat.qwen.ai") {
+        input = prepend_selector("textarea.message-input-textarea", &input);
+        submit = prepend_selector(
+            "button.send-button[aria-label='Send'], button.send-button, .chat-prompt-send-button button",
+            &submit,
+        );
+        response = prepend_selector(
+            ".qwen-chat-message-assistant .qwen-markdown, .response-message-content .qwen-markdown, .qwen-chat-message-assistant",
+            &response,
+        );
+    } else if id == "aipass" || id == "th_ai" || url_lower.contains("de.aipass.net") {
+        response = prepend_selector(
+            "[data-role='assistant'] .markdown-content, [data-role='assistant']",
+            &response,
+        );
+    }
+
+    EffectiveSelectors {
+        input,
+        submit,
+        response,
+        stop,
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct ChatMessage {
     pub role: String,
@@ -116,10 +178,34 @@ pub fn format_messages(
     Ok(lines.join("\n").trim().to_string())
 }
 
-/// Shared JS helper that supports Playwright-style comma-separated CSS selectors + `:has-text('...')`.
+/// Shared JS helper that supports Playwright-style comma-separated CSS selectors, `:has-text('...')`, and open Shadow DOM traversal.
 const JS_QUERY_HELPER: &str = r#"
+function __uawbQueryAllDeep(root, selector) {
+  const seen = new Set();
+  const out = [];
+  const stack = [root];
+  while (stack.length) {
+    const cur = stack.pop();
+    if (!cur || !cur.querySelectorAll) continue;
+    try {
+      for (const el of cur.querySelectorAll(selector)) {
+        if (!seen.has(el)) {
+          seen.add(el);
+          out.push(el);
+        }
+      }
+    } catch (_) {}
+    try {
+      for (const el of cur.querySelectorAll('*')) {
+        if (el.shadowRoot) stack.push(el.shadowRoot);
+      }
+    } catch (_) {}
+  }
+  return out;
+}
 function __uawbFindAll(selectorList) {
   const out = [];
+  const seen = new Set();
   if (!selectorList) return out;
   const parts = selectorList.split(',').map(s => s.trim()).filter(Boolean);
   for (const part of parts) {
@@ -127,15 +213,19 @@ function __uawbFindAll(selectorList) {
     if (ht) {
       const base = (ht[1] || '*').trim() || '*';
       const needle = ht[2].toLowerCase();
-      try {
-        for (const el of document.querySelectorAll(base)) {
-          if ((el.innerText || el.textContent || '').toLowerCase().includes(needle)) out.push(el);
+      for (const el of __uawbQueryAllDeep(document, base)) {
+        if (!seen.has(el) && (el.innerText || el.textContent || '').toLowerCase().includes(needle)) {
+          seen.add(el);
+          out.push(el);
         }
-      } catch (_) {}
+      }
     } else {
-      try {
-        for (const el of document.querySelectorAll(part)) out.push(el);
-      } catch (_) {}
+      for (const el of __uawbQueryAllDeep(document, part)) {
+        if (!seen.has(el)) {
+          seen.add(el);
+          out.push(el);
+        }
+      }
     }
   }
   return out;
@@ -153,6 +243,17 @@ function __uawbFirstVisible(selectorList) {
   }
   return null;
 }
+function __uawbIsUserOrSidebar(el) {
+  if (!el || !el.closest) return false;
+  return Boolean(el.closest("[data-role='user'], [data-message-author-role='user'], [data-testid='user-message'], [data-testid*='user-message'], [data-testid='ChatsList'], [data-testid='duckai-sidebar'], [data-is-user='true'], .chat-user, .user-message, .qwen-chat-message-user, aside, nav, [role='navigation']"));
+}
+function __uawbFindResponses(selectorList) {
+  return __uawbFindAll(selectorList).filter(el => !__uawbIsUserOrSidebar(el));
+}
+function __uawbIsExplicitAssistant(el) {
+  if (!el || !el.closest) return false;
+  return Boolean(el.closest("[data-role='assistant'], [data-message-author-role='assistant'], section[data-test-id='model-response'], [data-model-response-turn-id], .qwen-chat-message-assistant, [data-testid*='assistant']"));
+}
 "#;
 
 fn same_origin(current_url: &str, target_url: &str) -> bool {
@@ -163,16 +264,32 @@ fn same_origin(current_url: &str, target_url: &str) -> bool {
         && cur.host_str().map(|h| h.to_lowercase()) == tgt.host_str().map(|h| h.to_lowercase())
 }
 
-fn clean_response_text(adapter_name: &str, raw: &str) -> String {
+fn clean_response_text(adapter_name: &str, provider_id: &str, raw: &str) -> String {
     let trimmed = raw.trim();
-    match adapter_name {
-        "aipass" => trimmed
+    if adapter_name == "aipass" || provider_id == "aipass" || provider_id == "th_ai" {
+        return trimmed
             .lines()
-            .filter(|l| !matches!(l.trim(), "Copy" | "Read Aloud" | "Regenerate"))
+            .filter(|l| {
+                let t = l.trim();
+                !matches!(
+                    t,
+                    "Copy"
+                        | "Copy message"
+                        | "Like"
+                        | "Dislike"
+                        | "Refresh"
+                        | "Read Aloud"
+                        | "Regenerate"
+                        | "Edit"
+                        | "Bookmark"
+                ) && !t.starts_with("เลือกอัตโนมัติ:")
+            })
             .collect::<Vec<_>>()
             .join("\n")
             .trim()
-            .to_string(),
+            .to_string();
+    }
+    match adapter_name {
         "gemini" => trimmed
             .strip_prefix("Gemini said\n")
             .or_else(|| trimmed.strip_prefix("Gemini said"))
@@ -427,8 +544,8 @@ pub async fn send_message(
     dismiss_optional_dialogs(page, cfg).await;
 
     // 3) Wait for chat input selector to become visible
-    let inp_json =
-        serde_json::to_string(&cfg.input_selector).unwrap_or_else(|_| "\"\"".to_string());
+    let eff = effective_selectors(cfg);
+    let inp_json = serde_json::to_string(&eff.input).unwrap_or_else(|_| "\"\"".to_string());
     let wait_deadline = Instant::now() + Duration::from_secs(10);
     let mut input_ready = false;
     while Instant::now() < wait_deadline {
@@ -457,7 +574,7 @@ pub async fn send_message(
         }
         return Err(ProviderError::SelectorNotFound {
             provider: cfg.id.clone(),
-            message: format!("Input selector not visible ({}).", cfg.input_selector),
+            message: format!("Input selector not visible ({}).", eff.input),
         });
     }
 
@@ -480,25 +597,35 @@ pub async fn send_message(
         try_select_submodel(page, cfg, def).await;
     }
 
-    // 5) Snapshot existing response count & last text
-    let resp_json =
-        serde_json::to_string(&cfg.response_selector).unwrap_or_else(|_| "\"\"".to_string());
+    // 5) Snapshot existing response count & last text (both primary and broad fallback, excluding user/sidebar)
+    let resp_json = serde_json::to_string(&eff.response).unwrap_or_else(|_| "\"\"".to_string());
+    let fb_resp_json =
+        serde_json::to_string(FALLBACK_RESPONSE_SELECTOR).unwrap_or_else(|_| "\"\"".to_string());
     let snap_js = format!(
         r#"(() => {{
           {JS_QUERY_HELPER}
-          const els = __uawbFindAll({resp_json});
+          const els = __uawbFindResponses({resp_json});
           const last = els.length ? (els[els.length - 1].innerText || '') : '';
-          return {{ count: els.length, last }};
+          const fbEls = __uawbFindResponses({fb_resp_json});
+          const fbLast = fbEls.length ? (fbEls[fbEls.length - 1].innerText || '') : '';
+          return {{ count: els.length, last, fbCount: fbEls.length, fbLast }};
         }})()"#
     );
     let snap = page.eval_value(&snap_js).await.unwrap_or(json!({}));
     let initial_count = snap.get("count").and_then(|v| v.as_u64()).unwrap_or(0);
     let prev_last = clean_response_text(
         &cfg.adapter,
+        &cfg.id,
         snap.get("last").and_then(|v| v.as_str()).unwrap_or(""),
     );
+    let fb_initial_count = snap.get("fbCount").and_then(|v| v.as_u64()).unwrap_or(0);
+    let fb_prev_last = clean_response_text(
+        &cfg.adapter,
+        &cfg.id,
+        snap.get("fbLast").and_then(|v| v.as_str()).unwrap_or(""),
+    );
 
-    // 6) Focus & fill input (supports textarea/input and contenteditable)
+    // 6) Focus & fill input via CDP insertText (reliable for React/Vue/Angular/Quill/ProseMirror)
     let focus_js = format!(
         r#"(() => {{
           {JS_QUERY_HELPER}
@@ -507,25 +634,15 @@ pub async fn send_message(
           el.focus();
           el.click();
           const tag = (el.tagName || '').toLowerCase();
-          if ((tag === 'textarea' || tag === 'input') && !el.isContentEditable) {{
-            const proto = tag === 'textarea' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-            const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-            if (setter) setter.call(el, {}); else el.value = {};
-            el.dispatchEvent(new Event('input', {{ bubbles: true }}));
-            el.dispatchEvent(new Event('change', {{ bubbles: true }}));
-            return 'filled';
-          }}
-          return 'editable';
-        }})()"#,
-        serde_json::to_string(&prompt).unwrap_or_else(|_| "\"\"".to_string()),
-        serde_json::to_string(&prompt).unwrap_or_else(|_| "\"\"".to_string()),
+          return (tag === 'textarea' || tag === 'input') && !el.isContentEditable ? 'text_input' : 'editable';
+        }})()"#
     );
     let mode = page
         .eval_string(&focus_js)
         .await
         .map_err(|e| ProviderError::Browser {
             provider: cfg.id.clone(),
-            message: format!("Failed to fill input: {e}"),
+            message: format!("Failed to focus input: {e}"),
         })?;
     if mode == "missing" {
         return Err(ProviderError::SelectorNotFound {
@@ -533,55 +650,173 @@ pub async fn send_message(
             message: "Chat input disappeared before typing".to_string(),
         });
     }
-    if mode == "editable" {
-        let _ = page.select_all_and_delete().await;
-        let lines: Vec<&str> = prompt.split('\n').collect();
-        for (idx, line) in lines.iter().enumerate() {
-            if !line.is_empty() {
-                page.insert_text(line)
-                    .await
-                    .map_err(|e| ProviderError::Browser {
-                        provider: cfg.id.clone(),
-                        message: format!("insertText failed: {e}"),
-                    })?;
-            }
-            if idx + 1 < lines.len() {
-                let _ = page.press_key("Enter", true).await;
-            }
+
+    let _ = page.select_all_and_delete().await;
+    if mode == "text_input" {
+        let clear_js = format!(
+            r#"(() => {{
+              {JS_QUERY_HELPER}
+              const el = __uawbFirstVisible({inp_json});
+              if (!el) return;
+              if ((el.value || '').length > 0) {{
+                const tag = (el.tagName || '').toLowerCase();
+                const proto = tag === 'textarea' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+                const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+                if (setter) setter.call(el, ''); else el.value = '';
+                el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+              }}
+              el.focus();
+            }})()"#
+        );
+        let _ = page.eval_value(&clear_js).await;
+    }
+
+    let lines: Vec<&str> = prompt.split('\n').collect();
+    for (idx, line) in lines.iter().enumerate() {
+        if !line.is_empty() {
+            page.insert_text(line)
+                .await
+                .map_err(|e| ProviderError::Browser {
+                    provider: cfg.id.clone(),
+                    message: format!("insertText failed: {e}"),
+                })?;
+        }
+        if idx + 1 < lines.len() {
+            let _ = page.press_key("Enter", true).await;
         }
     }
 
-    // 7) Submit via button click or Enter key
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    let sub_json =
-        serde_json::to_string(&cfg.submit_selector).unwrap_or_else(|_| "\"\"".to_string());
+    // Verify input actually received text; fall back to JS prototype setter + InputEvent if empty
+    let prompt_json = serde_json::to_string(&prompt).unwrap_or_else(|_| "\"\"".to_string());
+    let verify_and_fallback_js = format!(
+        r#"(() => {{
+          {JS_QUERY_HELPER}
+          const el = __uawbFirstVisible({inp_json});
+          if (!el) return 0;
+          const readLen = () => (el.value !== undefined && !el.isContentEditable ? el.value : (el.innerText || el.textContent || '')).trim().length;
+          let len = readLen();
+          if (len === 0) {{
+            const tag = (el.tagName || '').toLowerCase();
+            if ((tag === 'textarea' || tag === 'input') && !el.isContentEditable) {{
+              const proto = tag === 'textarea' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+              const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+              if (setter) setter.call(el, {prompt_json}); else el.value = {prompt_json};
+              try {{
+                el.dispatchEvent(new InputEvent('input', {{ bubbles: true, inputType: 'insertText', data: {prompt_json} }}));
+              }} catch (_) {{
+                el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+              }}
+              el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+            }} else {{
+              el.textContent = {prompt_json};
+              try {{
+                el.dispatchEvent(new InputEvent('input', {{ bubbles: true, inputType: 'insertText', data: {prompt_json} }}));
+              }} catch (_) {{
+                el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+              }}
+            }}
+            len = readLen();
+          }}
+          return len;
+        }})()"#
+    );
+    let _ = page.eval_value(&verify_and_fallback_js).await;
+
+    // 7) Submit via enabled button click (poll up to 1.2s), verifying submission; retry real CDP mouse click & Enter
+    let sub_json = serde_json::to_string(&eff.submit).unwrap_or_else(|_| "\"\"".to_string());
+    let stop_json = serde_json::to_string(&eff.stop).unwrap_or_else(|_| "\"\"".to_string());
     let click_submit_js = format!(
         r#"(() => {{
           {JS_QUERY_HELPER}
           const btn = __uawbFirstVisible({sub_json});
-          if (!btn) return false;
-          if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') return false;
+          if (!btn) return null;
+          if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') return null;
+          const r = btn.getBoundingClientRect();
           btn.click();
-          return true;
+          return {{ x: r.x + r.width / 2, y: r.y + r.height / 2 }};
         }})()"#
     );
-    let clicked = !cfg.submit_selector.trim().is_empty() && page.eval_bool(&click_submit_js).await;
-    if !clicked {
+    let mut btn_center: Option<(f64, f64)> = None;
+    if !eff.submit.trim().is_empty() {
+        for _ in 0..6 {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            if let Ok(val) = page.eval_value(&click_submit_js).await {
+                if let (Some(x), Some(y)) = (
+                    val.get("x").and_then(|v| v.as_f64()),
+                    val.get("y").and_then(|v| v.as_f64()),
+                ) {
+                    btn_center = Some((x, y));
+                    break;
+                }
+            }
+        }
+    }
+
+    let check_submitted_js = format!(
+        r#"(() => {{
+          {JS_QUERY_HELPER}
+          const el = __uawbFirstVisible({inp_json});
+          const len = el ? (el.value !== undefined && !el.isContentEditable ? el.value : (el.innerText || el.textContent || '')).trim().length : 0;
+          const stopVis = Boolean({stop_json} && __uawbFirstVisible({stop_json}));
+          return {{ inputLen: len, stopVis }};
+        }})()"#
+    );
+
+    let mut need_enter = btn_center.is_none();
+    if let Some((bx, by)) = btn_center {
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        if let Ok(st) = page.eval_value(&check_submitted_js).await {
+            let len = st.get("inputLen").and_then(|v| v.as_u64()).unwrap_or(0);
+            let stop_vis = st.get("stopVis").and_then(|v| v.as_bool()).unwrap_or(false);
+            if len > 0 && !stop_vis {
+                // Retry with a real CDP mouse click for React/AntD handlers
+                let _ = page.click_at(bx, by).await;
+                tokio::time::sleep(Duration::from_millis(350)).await;
+                if let Ok(st2) = page.eval_value(&check_submitted_js).await {
+                    let len2 = st2.get("inputLen").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let stop_vis2 = st2
+                        .get("stopVis")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    if len2 > 0 && !stop_vis2 {
+                        need_enter = true;
+                    }
+                }
+            }
+        }
+    }
+    if need_enter {
+        let refocus_js = format!(
+            r#"(() => {{
+              {JS_QUERY_HELPER}
+              const el = __uawbFirstVisible({inp_json});
+              if (el) el.focus();
+            }})()"#
+        );
+        let _ = page.eval_value(&refocus_js).await;
         let _ = page.press_key(&cfg.submit_key, false).await;
     }
 
-    // 8) Poll for response completion & stability
-    let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+    // 8) Poll for response completion & stability (primary selector first, broad fallback after 6s)
+    let started_polling = Instant::now();
+    let deadline = started_polling + Duration::from_secs(timeout_secs);
     let stable_needed = Duration::from_millis(cfg.stable_ms.max(500));
-    let stop_json =
-        serde_json::to_string(&cfg.stop_button_selector).unwrap_or_else(|_| "\"\"".to_string());
+    let prompt_trimmed = prompt.trim().to_string();
     let poll_js = format!(
         r#"(() => {{
           {JS_QUERY_HELPER}
-          const els = __uawbFindAll({resp_json});
-          const last = els.length ? (els[els.length - 1].innerText || '') : '';
+          const els = __uawbFindResponses({resp_json});
+          const lastEl = els.length ? els[els.length - 1] : null;
+          const last = lastEl ? (lastEl.innerText || '') : '';
+          const lastExplicit = lastEl ? __uawbIsExplicitAssistant(lastEl) : false;
+          const fbEls = __uawbFindResponses({fb_resp_json});
+          const fbLastEl = fbEls.length ? fbEls[fbEls.length - 1] : null;
+          const fbLast = fbLastEl ? (fbLastEl.innerText || '') : '';
+          const fbExplicit = fbLastEl ? __uawbIsExplicitAssistant(fbLastEl) : false;
           const generating = Boolean({stop_json} && __uawbFirstVisible({stop_json}));
-          return {{ count: els.length, last, generating }};
+          const inp = __uawbFirstVisible({inp_json});
+          const inputLen = inp ? (inp.value !== undefined && !inp.isContentEditable ? inp.value : (inp.innerText || inp.textContent || '')).trim().length : 0;
+          return {{ count: els.length, last, lastExplicit, fbCount: fbEls.length, fbLast, fbExplicit, generating, inputLen }};
         }})()"#
     );
 
@@ -590,6 +825,12 @@ pub async fn send_message(
     let mut poll_count: u64 = 0;
 
     while Instant::now() < deadline {
+        if page.is_closed() {
+            return Err(ProviderError::Browser {
+                provider: cfg.id.clone(),
+                message: "Browser tab closed while waiting for response".to_string(),
+            });
+        }
         poll_count += 1;
         if poll_count % 8 == 0 {
             if detect_challenge(page).await {
@@ -608,29 +849,70 @@ pub async fn send_message(
             }
         }
 
-        if let Ok(state) = page.eval_value(&poll_js).await {
-            let count = state.get("count").and_then(|v| v.as_u64()).unwrap_or(0);
-            let generating = state
-                .get("generating")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            let raw = state.get("last").and_then(|v| v.as_str()).unwrap_or("");
-            let cleaned = clean_response_text(&cfg.adapter, raw);
+        match page.eval_value(&poll_js).await {
+            Ok(state) => {
+                let count = state.get("count").and_then(|v| v.as_u64()).unwrap_or(0);
+                let fb_count = state.get("fbCount").and_then(|v| v.as_u64()).unwrap_or(0);
+                let last_explicit = state
+                    .get("lastExplicit")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let fb_explicit = state
+                    .get("fbExplicit")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let generating = state
+                    .get("generating")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let input_len = state.get("inputLen").and_then(|v| v.as_u64()).unwrap_or(0);
+                let raw = state.get("last").and_then(|v| v.as_str()).unwrap_or("");
+                let cleaned = clean_response_text(&cfg.adapter, &cfg.id, raw);
 
-            let is_new = (count > initial_count && !cleaned.is_empty())
-                || (count > 0
-                    && count == initial_count
-                    && !cleaned.is_empty()
-                    && cleaned != prev_last);
+                let not_prompt_echo = last_explicit || cleaned != prompt_trimmed;
+                let is_new = ((count > initial_count && !cleaned.is_empty())
+                    || (count > 0
+                        && count == initial_count
+                        && !cleaned.is_empty()
+                        && cleaned != prev_last))
+                    && not_prompt_echo;
 
-            if is_new {
-                if cleaned != last_text {
-                    last_text = cleaned;
-                    last_change_at = Instant::now();
-                } else if !generating && last_change_at.elapsed() >= stable_needed {
-                    return Ok(last_text);
+                let mut candidate = if is_new { Some(cleaned) } else { None };
+
+                if candidate.is_none()
+                    && started_polling.elapsed() >= Duration::from_secs(6)
+                    && input_len == 0
+                {
+                    let fb_raw = state.get("fbLast").and_then(|v| v.as_str()).unwrap_or("");
+                    let fb_cleaned = clean_response_text(&cfg.adapter, &cfg.id, fb_raw);
+                    let fb_not_echo = fb_explicit || fb_cleaned != prompt_trimmed;
+                    let fb_is_new = ((fb_count > fb_initial_count && !fb_cleaned.is_empty())
+                        || (fb_count > 0
+                            && fb_count == fb_initial_count
+                            && !fb_cleaned.is_empty()))
+                        && fb_cleaned != fb_prev_last
+                        && fb_not_echo;
+                    if fb_is_new {
+                        candidate = Some(fb_cleaned);
+                    }
+                }
+
+                if let Some(text) = candidate {
+                    if text != last_text {
+                        last_text = text;
+                        last_change_at = Instant::now();
+                    } else if !generating && last_change_at.elapsed() >= stable_needed {
+                        return Ok(last_text);
+                    }
                 }
             }
+            Err(_) if page.is_closed() => {
+                return Err(ProviderError::Browser {
+                    provider: cfg.id.clone(),
+                    message: "Browser tab closed while waiting for response".to_string(),
+                });
+            }
+            Err(_) => {}
         }
 
         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -653,11 +935,34 @@ pub async fn send_message(
         });
     }
 
+    let diag_js = format!(
+        r#"(() => {{
+          {JS_QUERY_HELPER}
+          const inp = __uawbFirstVisible({inp_json});
+          const inputLen = inp ? (inp.value !== undefined && !inp.isContentEditable ? inp.value : (inp.innerText || inp.textContent || '')).trim().length : -1;
+          const primaryCount = __uawbFindResponses({resp_json}).length;
+          const fallbackCount = __uawbFindResponses({fb_resp_json}).length;
+          const stopVisible = Boolean({stop_json} && __uawbFirstVisible({stop_json}));
+          return {{ url: window.location.href, inputLen, primaryCount, fallbackCount, stopVisible }};
+        }})()"#
+    );
+    if let Ok(diag) = page.eval_value(&diag_js).await {
+        warn!(
+            "[{}] Response timeout diagnostics: url={}, input_len={}, primary_count={}, fallback_count={}, stop_visible={}",
+            cfg.id,
+            diag.get("url").and_then(|v| v.as_str()).unwrap_or(""),
+            diag.get("inputLen").and_then(|v| v.as_i64()).unwrap_or(-1),
+            diag.get("primaryCount").and_then(|v| v.as_u64()).unwrap_or(0),
+            diag.get("fallbackCount").and_then(|v| v.as_u64()).unwrap_or(0),
+            diag.get("stopVisible").and_then(|v| v.as_bool()).unwrap_or(false),
+        );
+    }
+
     Err(ProviderError::ResponseTimeout {
         provider: cfg.id.clone(),
         message: format!(
             "No response received from {} within {}s (selector: {})",
-            cfg.id, timeout_secs, cfg.response_selector
+            cfg.id, timeout_secs, eff.response
         ),
     })
 }

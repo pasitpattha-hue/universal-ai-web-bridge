@@ -802,9 +802,18 @@
 
       const needsLogin = runtime.needs_login || {};
       const loginIds = Object.keys(needsLogin);
-      if (loginIds.length > 0) {
-        lastErrorProvider = loginIds[0];
-        alertText.textContent = `Session หลุดหรือต้องยืนยันตัวตน: ${loginIds.join(', ')} — กดปุ่มเพื่อเปิด Chrome ล็อกอินใหม่`;
+      if (runtime.relogin_in_progress) {
+        lastErrorProvider = null;
+        alertText.textContent = `กำลังเปิด Chrome ให้ล็อกอิน (${runtime.relogin_in_progress}) — เมื่อล็อกอินเสร็จแล้วให้ปิดหน้าต่าง Chrome นั้นเพื่อให้ Bridge กลับมาทำงานอัตโนมัติ`;
+        alertBar.classList.add('open');
+      } else if (loginIds.length > 0) {
+        const expiredIds = loginIds.filter((id) => needsLogin[id]?.code !== 'challenge_required');
+        const challengeIds = loginIds.filter((id) => needsLogin[id]?.code === 'challenge_required');
+        lastErrorProvider = expiredIds[0] || challengeIds[0];
+        const parts = [];
+        if (expiredIds.length) parts.push(`Login หลุด: ${expiredIds.join(', ')}`);
+        if (challengeIds.length) parts.push(`ติด Cloudflare/CAPTCHA (โหมด headless): ${challengeIds.join(', ')}`);
+        alertText.textContent = `${parts.join(' · ')} — กดปุ่มเพื่อเปิด Chrome จัดการ หรือเปลี่ยน BROWSER_MODE=offscreen ใน .env`;
         alertBar.classList.add('open');
       } else if (runtime.last_error) {
         lastErrorProvider = null;
@@ -961,12 +970,20 @@
         body: JSON.stringify({ auto_popup: true }),
       });
       const data = await res.json();
-      const ok = (data.ok || []).length;
-      const bad = data.needs_login || [];
-      if (bad.length > 0) {
-        appendMessage('error', `ตรวจแล้ว ${data.checked} เว็บ · ปกติ ${ok} · Login หลุด ${bad.length} (${bad.join(', ')}) — เปิด Chrome ให้ล็อกอินใหม่แล้วครับ`);
+      if (data.status === 'busy') {
+        appendMessage('error', `กำลังเปิด Chrome ให้ล็อกอิน (${data.relogin_in_progress || '...'}) — ปิดหน้าต่าง Chrome นั้นก่อนแล้วค่อยตรวจใหม่ครับ`);
       } else {
-        appendMessage('assistant', `ตรวจครบ ${data.checked} เว็บ — Login ปกติทั้งหมด (${(data.ok || []).join(', ')})`);
+        const ok = (data.ok || []).length;
+        const bad = data.needs_login || [];
+        const challenges = data.challenge || [];
+        if (bad.length > 0 || challenges.length > 0) {
+          const notes = [`ตรวจแล้ว ${data.checked} เว็บ`, `ปกติ ${ok}`];
+          if (bad.length > 0) notes.push(`Login หลุด ${bad.length} (${bad.join(', ')}) — เปิด Chrome ให้ล็อกอินใหม่แล้ว`);
+          if (challenges.length > 0) notes.push(`ติด Cloudflare/CAPTCHA ${challenges.length} (${challenges.join(', ')}) — ไม่ได้เด้ง Chrome อัตโนมัติเพื่อไม่ให้กระทบเว็บอื่น (กดปุ่มด้านบนหรือเปลี่ยน BROWSER_MODE=offscreen ใน .env)`);
+          appendMessage('error', notes.join(' · '));
+        } else {
+          appendMessage('assistant', `ตรวจครบ ${data.checked} เว็บ — Login ปกติทั้งหมด (${(data.ok || []).join(', ')})`);
+        }
       }
       refreshStatusAndModels();
     } catch (err) {

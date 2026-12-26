@@ -76,6 +76,11 @@ impl ProviderExecutor for FakeExecutor {
                     "needs_login".to_string(),
                     "Login button visible".to_string(),
                 )
+            } else if pid == "chatgpt" {
+                (
+                    "challenge".to_string(),
+                    "Human verification / CAPTCHA detected".to_string(),
+                )
             } else {
                 ("ok".to_string(), "Chat input ready".to_string())
             };
@@ -554,14 +559,15 @@ async fn test_provider_crud_api_and_runtime_error_state() {
         .await
         .contains(&"poe_ai".to_string()));
 
-    // 4) POST /v1/auth/check identifies ok vs needs_login
+    // 4) POST /v1/auth/check separates ok, needs_login, and challenge cleanly
     let chk = read_json(
         app.clone()
             .oneshot(
                 Request::post("/v1/auth/check")
                     .header("content-type", "application/json")
                     .body(Body::from(
-                        json!({"providers":["aipass","deepseek"],"auto_popup":false}).to_string(),
+                        json!({"providers":["aipass","deepseek","chatgpt"],"auto_popup":false})
+                            .to_string(),
                     ))
                     .unwrap(),
             )
@@ -569,9 +575,11 @@ async fn test_provider_crud_api_and_runtime_error_state() {
             .unwrap(),
     )
     .await;
-    assert_eq!(chk["checked"], 2);
+    assert_eq!(chk["status"], "ok");
+    assert_eq!(chk["checked"], 3);
     assert_eq!(chk["ok"], json!(["aipass"]));
     assert_eq!(chk["needs_login"], json!(["deepseek"]));
+    assert_eq!(chk["challenge"], json!(["chatgpt"]));
 
     // 4) Runtime state flips to error on SessionExpired and back to ready after clear-error
     let err_resp = app

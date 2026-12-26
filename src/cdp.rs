@@ -333,10 +333,79 @@ impl CdpPage {
             .map(|_| ())
     }
 
+    pub async fn click_at(&self, x: f64, y: f64) -> Result<(), String> {
+        self.send_command(
+            "Input.dispatchMouseEvent",
+            json!({
+                "type": "mousePressed",
+                "x": x,
+                "y": y,
+                "button": "left",
+                "clickCount": 1,
+            }),
+        )
+        .await?;
+        self.send_command(
+            "Input.dispatchMouseEvent",
+            json!({
+                "type": "mouseReleased",
+                "x": x,
+                "y": y,
+                "button": "left",
+                "clickCount": 1,
+            }),
+        )
+        .await?;
+        Ok(())
+    }
+
     pub async fn press_key(&self, key: &str, shift: bool) -> Result<(), String> {
         let modifiers = if shift { 8 } else { 0 };
+        if key == "Enter" {
+            self.send_command(
+                "Input.dispatchKeyEvent",
+                json!({
+                    "type": "rawKeyDown",
+                    "key": "Enter",
+                    "code": "Enter",
+                    "windowsVirtualKeyCode": 13,
+                    "nativeVirtualKeyCode": 13,
+                    "modifiers": modifiers,
+                    "text": "\r",
+                    "unmodifiedText": "\r",
+                }),
+            )
+            .await?;
+            self.send_command(
+                "Input.dispatchKeyEvent",
+                json!({
+                    "type": "char",
+                    "key": "Enter",
+                    "code": "Enter",
+                    "windowsVirtualKeyCode": 13,
+                    "nativeVirtualKeyCode": 13,
+                    "modifiers": modifiers,
+                    "text": "\r",
+                    "unmodifiedText": "\r",
+                }),
+            )
+            .await?;
+            self.send_command(
+                "Input.dispatchKeyEvent",
+                json!({
+                    "type": "keyUp",
+                    "key": "Enter",
+                    "code": "Enter",
+                    "windowsVirtualKeyCode": 13,
+                    "nativeVirtualKeyCode": 13,
+                    "modifiers": modifiers,
+                }),
+            )
+            .await?;
+            return Ok(());
+        }
+
         let (code, vk) = match key {
-            "Enter" => ("Enter", 13),
             "Backspace" => ("Backspace", 8),
             "Escape" => ("Escape", 27),
             "KeyA" => ("KeyA", 65),
